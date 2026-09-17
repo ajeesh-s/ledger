@@ -1,0 +1,38 @@
+// packages/core/src/index.ts — main barrel export
+
+export {
+  fromMinorUnits,
+  toMinorUnits,
+  zero,
+  add,
+  subtract,
+  safeSub,
+  multiply,
+  negate,
+  abs,
+  sum,
+  isZero,
+  isPositive,
+  isNegative,
+  eq,
+  gt,
+  gte,
+  lt,
+  lte,
+  format,
+  type Money,
+} from "./money/money";
+
+export * from "./budget/index";
+export * from "./debt/index";
+export * from "./shared/index";
+export { runInsightRules } from "./insights/engine";
+export type { Insight, InsightRule, InsightPayload } from "./insights/engine";
+export {
+  defaultInsightRules,
+  overbudgetRiskRule,
+  safeToSpendWarningRule,
+  debtAvalancheRule,
+  type FinancialSummaryInput,
+  type CategorySpendInput,
+} from "./insights/rules";

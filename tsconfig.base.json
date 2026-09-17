@@ -1,0 +1,36 @@
+{
+  "$schema": "https://json.schemastore.org/tsconfig",
+  "compilerOptions": {
+    "target": "ESNext",
+    "module": "ESNext",
+    "moduleResolution": "bundler",
+    "lib": ["ESNext", "DOM", "DOM.Iterable"],
+    "strict": true,
+    "exactOptionalPropertyTypes": true,
+    "noUncheckedIndexedAccess": true,
+    "noImplicitReturns": true,
+    "noFallthroughCasesInSwitch": true,
+    "forceConsistentCasingInFileNames": true,
+    "verbatimModuleSyntax": true,
+    "isolatedModules": true,
+    "skipLibCheck": true,
+    "jsx": "preserve",
+    "esModuleInterop": true,
+    "resolveJsonModule": true,
+    "declaration": true,
+    "declarationMap": true,
+    "sourceMap": true,
+    "baseUrl": ".",
+    "paths": {
+      "@ledger/core": ["packages/core/src/index.ts"],
+      "@ledger/core/*": ["packages/core/src/*"],
+      "@ledger/db": ["packages/db/src/index.ts"],
+      "@ledger/db/*": ["packages/db/src/*"],
+      "@ledger/ui": ["packages/ui/src/index.ts"],
+      "@ledger/ui/*": ["packages/ui/src/*"],
+      "@ledger/schema": ["packages/schema/src/index.ts"],
+      "@ledger/schema/*": ["packages/schema/src/*"]
+    }
+  },
+  "exclude": ["node_modules"]
+}

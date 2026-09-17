@@ -1,0 +1,159 @@
+/* packages/ui/src/styles/global.css
+ *
+ * Modern Flutter / Material 3 / Glassmorphism Design System for Ledger
+ */
+
+:root {
+  /* ─── Flutter & Glassmorphic Color Palette ───────────────────────────────── */
+  --ledger-ink:         #0F172A;   /* Slate 900 */
+  --ledger-paper:       #F1F5F9;   /* Slate 100 canvas */
+  --ledger-surface:     #FFFFFF;   /* Clean white cards */
+  --ledger-border:      rgba(148, 163, 184, 0.2);
+  --ledger-accent:      #10B981;   /* Emerald Mint */
+  --ledger-positive:    #10B981;   /* Emerald 500 */
+  --ledger-negative:    #F43F5E;   /* Rose 500 */
+
+  --flutter-primary:    #059669;   /* Emerald 600 */
+  --flutter-teal:       #0D9488;   /* Teal 600 */
+  --flutter-indigo:     #4F46E5;   /* Indigo 600 */
+  --flutter-amber:      #F59E0B;   /* Amber 500 */
+  --flutter-rose:       #F43F5E;   /* Rose 500 */
+
+  /* Glassmorphism & Elevation */
+  --flutter-glass-bg:        rgba(255, 255, 255, 0.75);
+  --flutter-glass-border:    rgba(255, 255, 255, 0.4);
+  --flutter-glass-shadow:    0 20px 30px -10px rgba(0, 0, 0, 0.05), 0 10px 15px -5px rgba(0, 0, 0, 0.02);
+
+  --flutter-card-radius:     20px;
+  --flutter-button-radius:   14px;
+  --flutter-pill-radius:     9999px;
+
+  /* ─── Typography ─────────────────────────────────────────────────────── */
+  --ledger-font-sans: var(--font-geist-sans), "Plus Jakarta Sans", system-ui, sans-serif;
+  --ledger-font-mono: var(--font-geist-mono), ui-monospace, monospace;
+
+  /* Type scale */
+  --fs-11: 0.6875rem;
+  --fs-13: 0.8125rem;
+  --fs-15: 0.9375rem;
+  --fs-18: 1.125rem;
+  --fs-24: 1.5rem;
+  --fs-44: 2.75rem;
+
+  /* ─── Motion ─────────────────────────────────────────────────────────── */
+  --dur-micro:   120ms;
+  --dur-std:     200ms;
+  --dur-layout:  320ms;
+  --dur-page:    450ms;
+
+  --ease-spring: cubic-bezier(0.34, 1.56, 0.64, 1);
+  --ease-smooth: cubic-bezier(0.16, 1, 0.3, 1);
+
+  /* ─── Layout ─────────────────────────────────────────────────────────── */
+  --content-max-width:   1080px;
+  --sidebar-width:       260px;
+}
+
+/* ─── Dark mode overrides ──────────────────────────────────────────────────── */
+[data-mantine-color-scheme="dark"] {
+  --ledger-ink:         #F8FAFC;
+  --ledger-paper:       #0B132B;
+  --ledger-surface:     #1C2541;
+  --ledger-border:      rgba(255, 255, 255, 0.1);
+  --ledger-accent:      #34D399;
+
+  --flutter-glass-bg:     rgba(28, 37, 65, 0.75);
+  --flutter-glass-border: rgba(255, 255, 255, 0.15);
+  --flutter-glass-shadow: 0 20px 30px -10px rgba(0, 0, 0, 0.3);
+}
+
+/* ─── Global base styles ─────────────────────────────────────────────────── */
+*, *::before, *::after {
+  box-sizing: border-box;
+}
+
+body {
+  font-family: var(--ledger-font-sans);
+  font-size: var(--fs-15);
+  font-weight: 400;
+  line-height: 1.6;
+  color: var(--ledger-ink);
+  background: #F1F5F9;
+  background-image: 
+    radial-gradient(at 0% 0%, rgba(16, 185, 129, 0.08) 0px, transparent 50%),
+    radial-gradient(at 100% 100%, rgba(13, 148, 136, 0.08) 0px, transparent 50%);
+  background-attachment: fixed;
+  text-rendering: optimizeLegibility;
+  -webkit-font-smoothing: antialiased;
+}
+
+/* ─── Flutter Glassmorphism Utilities ───────────────────────────────────── */
+.flutter-glass {
+  background: var(--flutter-glass-bg);
+  backdrop-filter: blur(16px);
+  -webkit-backdrop-filter: blur(16px);
+  border: 1px solid var(--flutter-glass-border);
+  box-shadow: var(--flutter-glass-shadow);
+  border-radius: var(--flutter-card-radius);
+}
+
+.flutter-card {
+  background: #FFFFFF;
+  border-radius: var(--flutter-card-radius);
+  border: 1px solid rgba(226, 232, 240, 0.8);
+  box-shadow: 0 10px 25px -5px rgba(15, 23, 42, 0.04), 0 8px 10px -6px rgba(15, 23, 42, 0.02);
+  transition: all 0.25s var(--ease-smooth);
+}
+
+.flutter-card:hover {
+  transform: translateY(-2px);
+  box-shadow: 0 20px 35px -10px rgba(15, 23, 42, 0.08), 0 10px 15px -5px rgba(15, 23, 42, 0.04);
+}
+
+.flutter-hero-card {
+  background: linear-gradient(135deg, #064E3B 0%, #047857 50%, #0D9488 100%);
+  color: #FFFFFF;
+  border-radius: 24px;
+  box-shadow: 0 20px 40px -15px rgba(6, 78, 59, 0.35);
+  position: relative;
+  overflow: hidden;
+}
+
+.flutter-hero-card::before {
+  content: "";
+  position: absolute;
+  top: -50%;
+  right: -20%;
+  width: 300px;
+  height: 300px;
+  border-radius: 50%;
+  background: radial-gradient(circle, rgba(52, 211, 153, 0.25) 0%, rgba(255, 255, 255, 0) 70%);
+  pointer-events: none;
+}
+
+.flutter-pill-tab {
+  border-radius: var(--flutter-pill-radius);
+  padding: 8px 18px;
+  font-weight: 600;
+  font-size: 14px;
+  transition: all 0.2s ease;
+}
+
+/* ─── Numbers use Mono Font ───────────────────────────────────────────── */
+.num, [data-money], [data-figure] {
+  font-family: var(--ledger-font-mono);
+  font-variant-numeric: tabular-nums;
+}
+
+/* ─── Custom Scrollbar ───────────────────────────────────────────────────── */
+::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+::-webkit-scrollbar-thumb {
+  background: #CBD5E1;
+  border-radius: 3px;
+}
