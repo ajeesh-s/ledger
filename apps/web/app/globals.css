@@ -110,7 +110,10 @@ html.dark .glass-nav {
 }
 
 /* Dark mode generic overrides for cards & popups */
-html.dark .bg-white {
+html.dark .bg-white,
+html.dark .bg-white\/90,
+html.dark .bg-white\/95,
+html.dark .bg-white\/80 {
   background-color: #0f172a !important;
   color: #f8fafc;
 }

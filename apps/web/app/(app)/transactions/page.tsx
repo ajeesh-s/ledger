@@ -2,7 +2,7 @@
 
 import { useEffect, useState, useMemo, useCallback } from "react";
 import { fetchApi } from "@/lib/api";
-import { format, fromMinorUnits } from "@ledger/core";
+import { format, fromMinorUnits, toMinorUnits } from "@ledger/core";
 import { toast } from "@/lib/toast";
 import { CategoryAvatar } from "@/components/CategoryAvatar";
 import { AmountInput } from "@/components/AmountInput";
@@ -30,6 +30,11 @@ import {
   Calendar,
   RotateCcw,
   Sparkles,
+  Download,
+  TrendingUp,
+  TrendingDown,
+  PieChart,
+  FileSpreadsheet,
 } from "lucide-react";
 import { motion, AnimatePresence } from "framer-motion";
 import { useCurrency } from "@/lib/currency-context";
@@ -227,6 +232,112 @@ export default function TransactionsPage() {
   const modalCategoryOptions = useMemo(() => getCategoryOptions(kind), [getCategoryOptions, kind]);
   const quickCategoryOptions = useMemo(() => getCategoryOptions(quickKind), [getCategoryOptions, quickKind]);
 
+  // Executive KPI Summary & Category Breakdown Calculation
+  const stats = useMemo(() => {
+    let incomeMinor = 0n;
+    let expenseMinor = 0n;
+    let incomeCount = 0;
+    let expenseCount = 0;
+    const categoryTotals = new Map<string, bigint>();
+
+    transactions.forEach((tx) => {
+      const amt = BigInt(tx.amountMinor ?? 0);
+      if (amt > 0n) {
+        incomeMinor += amt;
+        incomeCount++;
+      } else {
+        const absAmt = -amt;
+        expenseMinor += absAmt;
+        expenseCount++;
+
+        if (tx.categoryId) {
+          const prev = categoryTotals.get(tx.categoryId) || 0n;
+          categoryTotals.set(tx.categoryId, prev + absAmt);
+        }
+      }
+    });
+
+    const netMinor = incomeMinor - expenseMinor;
+    const incomeMoney = fromMinorUnits(incomeMinor, userCurrency);
+    const expenseMoney = fromMinorUnits(expenseMinor, userCurrency);
+    const netMoney = fromMinorUnits(netMinor, userCurrency);
+
+    const incomeFormatted = format(incomeMoney);
+    const expenseFormatted = format(expenseMoney);
+    const netFormatted = format(netMoney);
+
+    const avgExpenseMoney = expenseCount > 0 ? fromMinorUnits(expenseMinor / BigInt(expenseCount), userCurrency) : null;
+    const avgExpenseFormatted = avgExpenseMoney ? format(avgExpenseMoney) : "—";
+
+    const expNum = Number(toMinorUnits(expenseMoney));
+    const categoryBreakdown = Array.from(categoryTotals.entries())
+      .map(([catId, totalMinor]) => {
+        const cat = categoryMap.get(catId);
+        const money = fromMinorUnits(totalMinor, userCurrency);
+        const amtNum = Number(totalMinor);
+        const pct = expNum > 0 ? (amtNum / expNum) * 100 : 0;
+        return {
+          catId,
+          name: cat?.name ?? "Uncategorized",
+          colour: cat?.colour ?? "#94A3B8",
+          iconKey: cat?.iconKey ?? "IconTag",
+          amountFormatted: format(money),
+          amountNum: amtNum,
+          pct,
+        };
+      })
+      .sort((a, b) => b.amountNum - a.amountNum);
+
+    return {
+      netFormatted,
+      netMinor,
+      incomeFormatted,
+      expenseFormatted,
+      incomeCount,
+      expenseCount,
+      totalCount: transactions.length,
+      avgExpenseFormatted,
+      categoryBreakdown,
+    };
+  }, [transactions, userCurrency, categoryMap]);
+
+  // CSV Export
+  const handleExportCSV = () => {
+    if (transactions.length === 0) {
+      toast.show({ title: "Export Warning", message: "No transactions available in current view to export", color: "amber" });
+      return;
+    }
+
+    const headers = ["ID", "Date", "Note/Memo", "Kind", "Category", "Account", `Amount (${userCurrency})`];
+    const rows = transactions.map((tx) => {
+      const cat = categoryMap.get(tx.categoryId)?.name || "Uncategorized";
+      const acc = accountMap.get(tx.accountId)?.name || "Default Account";
+      const isIncome = BigInt(tx.amountMinor) > 0n;
+      const amtNum = Number(toMinorUnits(fromMinorUnits(BigInt(tx.amountMinor), userCurrency))) / 100;
+
+      return [
+        tx.id,
+        tx.occurredOn,
+        `"${(tx.note || "").replace(/"/g, '""')}"`,
+        isIncome ? "Income" : "Expense",
+        `"${cat.replace(/"/g, '""')}"`,
+        `"${acc.replace(/"/g, '""')}"`,
+        amtNum.toFixed(2),
+      ].join(",");
+    });
+
+    const csvContent = "data:text/csv;charset=utf-8," + [headers.join(","), ...rows].join("\n");
+    const encodedUri = encodeURI(csvContent);
+    const link = document.createElement("a");
+    link.setAttribute("href", encodedUri);
+    link.setAttribute("download", `ledger_transactions_${new Date().toISOString().split("T")[0]}.csv`);
+    document.body.appendChild(link);
+    link.click();
+    document.body.removeChild(link);
+
+    toast.show({ title: "CSV Exported!", message: `Downloaded ${transactions.length} transaction entries to CSV`, color: "teal" });
+  };
+
   const handleSearchSubmit = (e: React.FormEvent) => {
     e.preventDefault();
     setPage(1);
@@ -400,18 +511,128 @@ export default function TransactionsPage() {
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
         <div>
           <div className="flex items-center gap-2">
-            <h1 className="text-3xl font-extrabold tracking-tight text-slate-900">Transaction Ledger</h1>
+            <h1 className="text-3xl font-extrabold tracking-tight text-slate-900 dark:text-white">Transaction Ledger</h1>
             <Badge variant="outline" className="hidden sm:inline-flex">Ctrl+N Quick Log</Badge>
           </div>
-          <p className="text-sm font-medium text-slate-500 mt-1">
+          <p className="text-sm font-medium text-slate-500 dark:text-slate-400 mt-1">
             Log, filter, inline-edit, and audit income and expense transactions
           </p>
         </div>
 
-        <Button onClick={openCreateModal}>
-          <Plus className="w-4 h-4 mr-1.5" />
-          <span>Log Transaction</span>
-        </Button>
+        <div className="flex items-center gap-2">
+          <Button
+            type="button"
+            variant="outline"
+            onClick={handleExportCSV}
+            className="bg-white dark:bg-slate-900 border-slate-200 dark:border-slate-800 text-slate-700 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-800 shadow-xs cursor-pointer"
+          >
+            <Download className="w-4 h-4 mr-1.5 text-emerald-600 dark:text-emerald-400" />
+            <span>Export CSV</span>
+          </Button>
+
+          <Button type="button" onClick={openCreateModal} className="bg-emerald-600 hover:bg-emerald-500 text-white font-bold cursor-pointer">
+            <Plus className="w-4 h-4 mr-1.5" />
+            <span>Log Transaction</span>
+          </Button>
+        </div>
+      </div>
+
+      {/* Executive Overview & Total Amount KPI Cards */}
+      <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-4">
+        {/* Card 1: Total Net Transaction Amount */}
+        <Card className="p-5 bg-white dark:bg-slate-900 border-slate-200 dark:border-slate-800 shadow-sm relative overflow-hidden group">
+          <div className="flex items-center justify-between">
+            <span className="text-xs font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400">Total Net Amount</span>
+            <div className={`px-2 py-1 rounded-lg text-xs font-black flex items-center gap-1 ${stats.netMinor >= 0n ? "bg-emerald-500/10 text-emerald-600 dark:text-emerald-400" : "bg-rose-500/10 text-rose-600 dark:text-rose-400"}`}>
+              {stats.netMinor >= 0n ? <TrendingUp className="w-3.5 h-3.5" /> : <TrendingDown className="w-3.5 h-3.5" />}
+              <span>{stats.netMinor >= 0n ? "Inflow" : "Outflow"}</span>
+            </div>
+          </div>
+          <div className="mt-3">
+            <p className={`text-2xl lg:text-3xl font-black tracking-tight ${stats.netMinor >= 0n ? "text-emerald-600 dark:text-emerald-400" : "text-rose-600 dark:text-rose-400"}`}>
+              {stats.netFormatted}
+            </p>
+            <p className="text-xs font-medium text-slate-500 dark:text-slate-400 mt-1">
+              Net balance across {stats.totalCount} filtered {stats.totalCount === 1 ? "entry" : "entries"}
+            </p>
+          </div>
+        </Card>
+
+        {/* Card 2: Total Income Card */}
+        <Card className="p-5 bg-white dark:bg-slate-900 border-slate-200 dark:border-slate-800 shadow-sm">
+          <div className="flex items-center justify-between">
+            <span className="text-xs font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400">Total Inflow (+)</span>
+            <div className="w-8 h-8 rounded-xl bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 flex items-center justify-center font-black">
+              <ArrowDownLeft className="w-4 h-4" />
+            </div>
+          </div>
+          <div className="mt-3">
+            <p className="text-2xl lg:text-3xl font-black tracking-tight text-slate-900 dark:text-white">
+              +{stats.incomeFormatted}
+            </p>
+            <p className="text-xs font-medium text-slate-500 dark:text-slate-400 mt-1">
+              {stats.incomeCount} income {stats.incomeCount === 1 ? "deposit" : "deposits"} logged
+            </p>
+          </div>
+        </Card>
+
+        {/* Card 3: Total Expenses Card */}
+        <Card className="p-5 bg-white dark:bg-slate-900 border-slate-200 dark:border-slate-800 shadow-sm">
+          <div className="flex items-center justify-between">
+            <span className="text-xs font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400">Total Outflow (−)</span>
+            <div className="w-8 h-8 rounded-xl bg-rose-500/10 text-rose-600 dark:text-rose-400 flex items-center justify-center font-black">
+              <ArrowUpRight className="w-4 h-4" />
+            </div>
+          </div>
+          <div className="mt-3">
+            <p className="text-2xl lg:text-3xl font-black tracking-tight text-slate-900 dark:text-white">
+              -{stats.expenseFormatted}
+            </p>
+            <p className="text-xs font-medium text-slate-500 dark:text-slate-400 mt-1">
+              Avg {stats.avgExpenseFormatted} across {stats.expenseCount} {stats.expenseCount === 1 ? "expense" : "expenses"}
+            </p>
+          </div>
+        </Card>
+
+        {/* Card 4: Spending Allocation Progress Bar */}
+        <Card className="p-5 bg-white dark:bg-slate-900 border-slate-200 dark:border-slate-800 shadow-sm flex flex-col justify-between">
+          <div className="flex items-center justify-between">
+            <span className="text-xs font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400">Spending Breakdown</span>
+            <PieChart className="w-4 h-4 text-emerald-500" />
+          </div>
+
+          <div className="my-2 space-y-2">
+            {/* Visual Stacked Spending Allocation Bar */}
+            <div className="h-3 w-full rounded-full bg-slate-100 dark:bg-slate-800 overflow-hidden flex">
+              {stats.categoryBreakdown.length === 0 ? (
+                <div className="w-full bg-slate-200 dark:bg-slate-700" />
+              ) : (
+                stats.categoryBreakdown.map((item) => (
+                  <div
+                    key={item.catId}
+                    style={{ width: `${Math.max(item.pct, 3)}%`, backgroundColor: item.colour }}
+                    title={`${item.name}: ${item.amountFormatted} (${item.pct.toFixed(1)}%)`}
+                    className="h-full transition-all duration-300 first:rounded-l-full last:rounded-r-full"
+                  />
+                ))
+              )}
+            </div>
+
+            {/* Top Categories Badges */}
+            <div className="flex flex-wrap gap-1.5 pt-1">
+              {stats.categoryBreakdown.slice(0, 3).map((item) => (
+                <span
+                  key={item.catId}
+                  className="inline-flex items-center gap-1 text-[11px] font-bold px-2 py-0.5 rounded-md bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300"
+                >
+                  <span className="w-2 h-2 rounded-full" style={{ backgroundColor: item.colour }} />
+                  <span>{item.name}</span>
+                  <span className="text-slate-400">({item.pct.toFixed(0)}%)</span>
+                </span>
+              ))}
+            </div>
+          </div>
+        </Card>
       </div>
 
       {/* Enhanced Multi-Filter Workspace */}
