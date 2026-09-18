@@ -14,6 +14,13 @@ export async function fetchApi<T>(
     headers.set("Content-Type", "application/json");
   }
 
+  if (typeof window !== "undefined") {
+    const activeEmail = localStorage.getItem("ledger_user_email");
+    if (activeEmail) {
+      headers.set("x-user-email", activeEmail);
+    }
+  }
+
   const response = await fetch(url, {
     ...options,
     headers,

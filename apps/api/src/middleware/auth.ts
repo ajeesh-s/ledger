@@ -43,7 +43,27 @@ export async function requireAuth(req: FastifyRequest, reply: FastifyReply) {
       return;
     }
 
-    // Dev Fallback: If no valid session cookie, use demo user
+    // Header-based User Persona switching for Testing & Dev
+    const userEmailHeader = (req.headers["x-user-email"] as string | undefined) || (req.headers["authorization"]?.replace("Bearer ", ""));
+    if (userEmailHeader && userEmailHeader.includes("@")) {
+      const [headerUser] = await db.select().from(users).where(eq(users.email, userEmailHeader.trim())).limit(1);
+      if (headerUser) {
+        (req as AuthenticatedRequest).user = {
+          id: headerUser.id,
+          email: headerUser.email,
+          name: headerUser.name,
+          role: headerUser.role as "user" | "admin",
+        };
+        (req as AuthenticatedRequest).session = {
+          id: `session-${headerUser.id}`,
+          userId: headerUser.id,
+          expiresAt: new Date(Date.now() + 86400000),
+        };
+        return;
+      }
+    }
+
+    // Dev Fallback: If no valid session or header, use demo user
     const [demoUser] = await db.select().from(users).where(eq(users.email, "demo@ledger.com")).limit(1);
 
     if (demoUser) {

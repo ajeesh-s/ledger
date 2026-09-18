@@ -18,6 +18,7 @@ import {
   LogOut,
   User,
   Sparkles,
+  ShieldAlert,
 } from "lucide-react";
 
 export function AppShellNavigation({ children }: { children: React.ReactNode }) {
@@ -25,6 +26,13 @@ export function AppShellNavigation({ children }: { children: React.ReactNode }) 
   const router = useRouter();
   const { data: session } = authClient.useSession();
   const [dropdownOpen, setDropdownOpen] = React.useState(false);
+
+  const activeEmail =
+    typeof window !== "undefined" && localStorage.getItem("ledger_user_email")
+      ? localStorage.getItem("ledger_user_email")
+      : "demo@ledger.com";
+
+  const isAdmin = activeEmail === "admin@ledger.com" || (session?.user as any)?.role === "admin";
 
   const navItems = [
     { label: "Dashboard", icon: LayoutDashboard, href: "/dashboard" },
@@ -35,6 +43,7 @@ export function AppShellNavigation({ children }: { children: React.ReactNode }) 
     { label: "Insights", icon: BarChart3, href: "/insights" },
     { label: "Subs", icon: Repeat, href: "/subscriptions" },
     { label: "Settings", icon: Settings, href: "/settings" },
+    ...(isAdmin ? [{ label: "👑 Admin", icon: ShieldAlert, href: "/admin" }] : []),
   ];
 
   const handleSignOut = async () => {
@@ -110,10 +119,72 @@ export function AppShellNavigation({ children }: { children: React.ReactNode }) 
                   className="fixed inset-0 z-40"
                   onClick={() => setDropdownOpen(false)}
                 />
-                <div className="absolute right-0 mt-2 w-56 rounded-2xl bg-white border border-slate-200 shadow-xl p-2 z-50 text-xs font-semibold animate-in fade-in zoom-in-95">
+                <div className="absolute right-0 mt-2 w-64 rounded-2xl bg-white border border-slate-200 shadow-xl p-2 z-50 text-xs font-semibold animate-in fade-in zoom-in-95">
                   <div className="px-3 py-2 border-b border-slate-100">
-                    <p className="text-slate-400 text-[10px] uppercase font-bold">Personal Account</p>
-                    <p className="text-slate-800 truncate font-bold">{session?.user?.email ?? "demo@ledger.com"}</p>
+                    <p className="text-slate-400 text-[10px] uppercase font-bold">Active User Persona</p>
+                    <p className="text-slate-800 truncate font-bold">
+                      {typeof window !== "undefined" && localStorage.getItem("ledger_user_email")
+                        ? localStorage.getItem("ledger_user_email")
+                        : "demo@ledger.com"}
+                    </p>
+                  </div>
+
+                  <div className="py-1.5 border-b border-slate-100 space-y-1">
+                    <p className="px-3 text-[10px] uppercase font-bold text-slate-400">Switch Persona (Testing)</p>
+                    
+                    <button
+                      type="button"
+                      onClick={() => {
+                        localStorage.setItem("ledger_user_email", "admin@ledger.com");
+                        setDropdownOpen(false);
+                        window.location.reload();
+                      }}
+                      className="w-full px-3 py-1.5 rounded-xl text-left hover:bg-emerald-50 text-slate-700 flex items-center justify-between cursor-pointer"
+                    >
+                      <div className="flex items-center gap-2">
+                        <span>👑</span>
+                        <div>
+                          <p className="font-bold text-slate-900">Admin User</p>
+                          <p className="text-[10px] text-slate-400">admin@ledger.com • USD</p>
+                        </div>
+                      </div>
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={() => {
+                        localStorage.setItem("ledger_user_email", "alex@ledger.com");
+                        setDropdownOpen(false);
+                        window.location.reload();
+                      }}
+                      className="w-full px-3 py-1.5 rounded-xl text-left hover:bg-emerald-50 text-slate-700 flex items-center justify-between cursor-pointer"
+                    >
+                      <div className="flex items-center gap-2">
+                        <span>👤</span>
+                        <div>
+                          <p className="font-bold text-slate-900">Normal User 1 (Alex)</p>
+                          <p className="text-[10px] text-slate-400">alex@ledger.com • EUR</p>
+                        </div>
+                      </div>
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={() => {
+                        localStorage.setItem("ledger_user_email", "demo@ledger.com");
+                        setDropdownOpen(false);
+                        window.location.reload();
+                      }}
+                      className="w-full px-3 py-1.5 rounded-xl text-left hover:bg-emerald-50 text-slate-700 flex items-center justify-between cursor-pointer"
+                    >
+                      <div className="flex items-center gap-2">
+                        <span>👤</span>
+                        <div>
+                          <p className="font-bold text-slate-900">Normal User 2 (Demo/Sarah)</p>
+                          <p className="text-[10px] text-slate-400">demo@ledger.com • GBP</p>
+                        </div>
+                      </div>
+                    </button>
                   </div>
 
                   <Link
