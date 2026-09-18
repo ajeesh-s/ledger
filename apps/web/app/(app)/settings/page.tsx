@@ -11,10 +11,11 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { Tabs, TabsList, TabsTrigger, TabsContent } from "@/components/ui/tabs";
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription } from "@/components/ui/dialog";
 import { Badge } from "@/components/ui/badge";
-import { Plus, Settings, Lock, Globe, Layers, Trash2, Pencil, Search, CheckCircle2, AlertCircle, ShieldCheck, Tag } from "lucide-react";
+import { Plus, Settings, Lock, Globe, Layers, Trash2, Pencil, Search, CheckCircle2, AlertCircle, ShieldCheck, Tag, Sun, Moon } from "lucide-react";
 import { motion } from "framer-motion";
 import { STATIC_WORLD_CURRENCIES, STATIC_DEFAULT_CATEGORIES, getCurrencyInfo, type WorldCurrency, type StaticCategory } from "@ledger/core";
 import { useCurrency } from "@/lib/currency-context";
+import { ThemeToggle } from "@/components/ThemeToggle";
 
 export default function SettingsPage() {
   const [loading, setLoading] = useState(true);
@@ -274,6 +275,24 @@ export default function SettingsPage() {
               </CardContent>
             </Card>
           </div>
+
+          {/* Appearance & Visual Theme Card */}
+          <Card className="p-6 shadow-sm border-slate-200">
+            <CardHeader className="p-0 pb-4">
+              <CardTitle className="text-lg font-extrabold text-slate-900 flex items-center gap-2">
+                <Sun className="w-5 h-5 text-amber-500" />
+                <span>Appearance & Visual Theme</span>
+              </CardTitle>
+              <CardDescription>Customize your workspace theme mode with high contrast accessibility</CardDescription>
+            </CardHeader>
+            <CardContent className="p-0 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+              <div>
+                <p className="text-sm font-bold text-slate-800">Interface Display Mode</p>
+                <p className="text-xs text-slate-500 mt-0.5">Choose Light, Dark, or sync automatically with your system preference.</p>
+              </div>
+              <ThemeToggle />
+            </CardContent>
+          </Card>
         </TabsContent>
 
         {/* ─── CATEGORIES & SUBCATEGORIES ────────────────────────────────────────────── */}

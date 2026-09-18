@@ -6,6 +6,7 @@ import { usePathname, useRouter } from "next/navigation";
 import { authClient } from "@/lib/auth-client";
 import { motion, AnimatePresence } from "framer-motion";
 import { ToastContainer } from "@/components/ToastContainer";
+import { ThemeToggle } from "@/components/ThemeToggle";
 import {
   LayoutDashboard,
   Receipt,
@@ -78,7 +79,7 @@ export function AppShellNavigation({ children }: { children: React.ReactNode }) 
           </Link>
 
           {/* Navigation Items (Pills) */}
-          <nav className="hidden md:flex items-center gap-1 p-1 bg-slate-100/80 rounded-full border border-slate-200/60 shadow-xs">
+          <nav className="hidden md:flex items-center gap-1 p-1 bg-slate-100/80 dark:bg-slate-800/80 rounded-full border border-slate-200/60 dark:border-slate-700/60 shadow-xs">
             {navItems.map((item) => {
               const isActive = pathname === item.href;
               const IconComp = item.icon;
@@ -89,7 +90,7 @@ export function AppShellNavigation({ children }: { children: React.ReactNode }) 
                     whileHover={{ scale: 1.03 }}
                     whileTap={{ scale: 0.97 }}
                     className={`relative px-3.5 py-1.5 rounded-full flex items-center gap-2 text-xs font-bold transition-colors cursor-pointer ${
-                      isActive ? "text-white" : "text-slate-600 hover:text-slate-900"
+                      isActive ? "text-white" : "text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white"
                     }`}
                   >
                     {isActive && (
@@ -107,20 +108,24 @@ export function AppShellNavigation({ children }: { children: React.ReactNode }) 
             })}
           </nav>
 
-          {/* Profile Dropdown */}
-          <div className="relative">
-            <button
-              type="button"
-              onClick={() => setDropdownOpen(!dropdownOpen)}
-              className="flex items-center gap-2.5 p-1.5 pl-2.5 rounded-full bg-white/90 border border-slate-200 shadow-xs hover:border-slate-300 transition-all cursor-pointer"
-            >
-              <span className="text-xs font-bold text-slate-800 hidden sm:inline">
-                {session?.user?.name ?? "Demo User"}
-              </span>
-              <div className="w-8 h-8 rounded-full bg-gradient-to-tr from-emerald-500 to-cyan-500 flex items-center justify-center text-white text-xs font-bold shadow-xs">
-                {session?.user?.name?.[0]?.toUpperCase() ?? "U"}
-              </div>
-            </button>
+          {/* Right Header Actions: Theme Toggle & Profile Dropdown */}
+          <div className="flex items-center gap-2">
+            <ThemeToggle compact />
+
+            {/* Profile Dropdown */}
+            <div className="relative">
+              <button
+                type="button"
+                onClick={() => setDropdownOpen(!dropdownOpen)}
+                className="flex items-center gap-2.5 p-1.5 pl-2.5 rounded-full bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 shadow-xs hover:border-slate-300 dark:hover:border-slate-600 transition-all cursor-pointer"
+              >
+                <span className="text-xs font-bold text-slate-800 dark:text-slate-100 hidden sm:inline">
+                  {session?.user?.name ?? "Demo User"}
+                </span>
+                <div className="w-8 h-8 rounded-full bg-gradient-to-tr from-emerald-500 to-cyan-500 flex items-center justify-center text-white text-xs font-bold shadow-xs">
+                  {session?.user?.name?.[0]?.toUpperCase() ?? "U"}
+                </div>
+              </button>
 
             {dropdownOpen && (
               <>
@@ -218,7 +223,8 @@ export function AppShellNavigation({ children }: { children: React.ReactNode }) 
             )}
           </div>
         </div>
-      </header>
+      </div>
+    </header>
 
       {/* Main Content Area */}
       <main className="flex-1 max-w-7xl w-full mx-auto px-4 sm:px-6 lg:px-8 py-8">
