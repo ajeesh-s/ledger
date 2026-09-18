@@ -123,6 +123,10 @@ export default function TransactionsPage() {
   const [quickAmount, setQuickAmount] = useState<number | string>(0);
   const [quickLoading, setQuickLoading] = useState(false);
 
+  // Budget envelope health state
+  const [budgetAllocationsMap, setBudgetAllocationsMap] = useState<Record<string, bigint>>({});
+  const [categorySpentMap, setCategorySpentMap] = useState<Record<string, bigint>>({});
+
   const loadData = async () => {
     setLoading(true);
     try {
@@ -135,6 +139,28 @@ export default function TransactionsPage() {
       setCategories(catRes.data ?? []);
       const period = periodRes.data ?? null;
       setCurrentPayPeriod(period);
+
+      if (period?.id) {
+        const [allocRes, periodTxRes] = await Promise.all([
+          fetchApi<{ data: any[] }>(`/v1/budget/allocations?periodId=${period.id}`),
+          fetchApi<{ data: any[] }>(`/v1/transactions?startDate=${period.startDate}&endDate=${period.endDate}&limit=2000`),
+        ]);
+
+        const allocMap: Record<string, bigint> = {};
+        (allocRes.data ?? []).forEach((a: any) => {
+          allocMap[a.categoryId] = BigInt(a.amountMinor ?? 0);
+        });
+        setBudgetAllocationsMap(allocMap);
+
+        const spentMap: Record<string, bigint> = {};
+        (periodTxRes.data ?? []).forEach((tx: any) => {
+          const amt = BigInt(tx.amountMinor ?? 0);
+          if (amt < 0n && tx.categoryId) {
+            spentMap[tx.categoryId] = (spentMap[tx.categoryId] || 0n) + (-amt);
+          }
+        });
+        setCategorySpentMap(spentMap);
+      }
 
       let effectiveStart = startDate;
       let effectiveEnd = endDate;
@@ -300,6 +326,35 @@ export default function TransactionsPage() {
       categoryBreakdown,
     };
   }, [transactions, userCurrency, categoryMap]);
+
+  // Active Category Budget Envelope Status Memo
+  const activeCategoryBudgetInfo = useMemo(() => {
+    if (!filterCategory || filterCategory === "all") return null;
+    const cat = categoryMap.get(filterCategory);
+    if (!cat) return null;
+
+    const allocatedMinor = budgetAllocationsMap[filterCategory] || 0n;
+    const spentMinor = categorySpentMap[filterCategory] || 0n;
+    const remainingMinor = allocatedMinor - spentMinor;
+
+    const allocatedFormatted = format(fromMinorUnits(allocatedMinor, userCurrency));
+    const spentFormatted = format(fromMinorUnits(spentMinor, userCurrency));
+    const absRemainingMinor = remainingMinor < 0n ? -remainingMinor : remainingMinor;
+    const remainingFormatted = format(fromMinorUnits(absRemainingMinor, userCurrency));
+
+    const pct = allocatedMinor > 0n ? Number((spentMinor * 100n) / allocatedMinor) : (spentMinor > 0n ? 100 : 0);
+    const isOver = spentMinor > allocatedMinor;
+
+    return {
+      cat,
+      allocatedFormatted,
+      spentFormatted,
+      remainingFormatted,
+      pct,
+      isOver,
+      remainingMinor,
+    };
+  }, [filterCategory, categoryMap, budgetAllocationsMap, categorySpentMap, userCurrency]);
 
   // CSV Export
   const handleExportCSV = () => {
@@ -683,13 +738,58 @@ export default function TransactionsPage() {
               </SelectTrigger>
               <SelectContent>
                 <SelectItem value="all">All Categories</SelectItem>
-                {categories.map((c) => (
-                  <SelectItem key={c.id} value={c.id}>{c.name}</SelectItem>
-                ))}
+                {categories.map((c) => {
+                  const alloc = budgetAllocationsMap[c.id];
+                  const spent = categorySpentMap[c.id] || 0n;
+                  let statusText = "";
+                  if (alloc !== undefined && alloc > 0n) {
+                    const rem = alloc - spent;
+                    statusText = rem >= 0n ? `(Bal: ${format(fromMinorUnits(rem, userCurrency))})` : `(OVER! -${format(fromMinorUnits(-rem, userCurrency))})`;
+                  }
+                  return (
+                    <SelectItem key={c.id} value={c.id}>
+                      <span className="flex items-center justify-between w-full gap-2">
+                        <span>{c.name}</span>
+                        {statusText && <span className="text-[10px] text-slate-400 font-normal">{statusText}</span>}
+                      </span>
+                    </SelectItem>
+                  );
+                })}
               </SelectContent>
             </Select>
           </div>
         </form>
+
+        {/* Selected Category Envelope Health Banner */}
+        {activeCategoryBudgetInfo && (
+          <div className={`p-4 rounded-2xl border flex flex-col sm:flex-row sm:items-center justify-between gap-4 transition-all ${
+            activeCategoryBudgetInfo.isOver
+              ? "bg-rose-500/10 border-rose-500/30 text-rose-800 dark:text-rose-300"
+              : "bg-emerald-500/10 border-emerald-500/30 text-emerald-800 dark:text-emerald-300"
+          }`}>
+            <div className="flex items-center gap-3">
+              <CategoryAvatar iconKey={activeCategoryBudgetInfo.cat.iconKey} colour={activeCategoryBudgetInfo.cat.colour} size={38} radius="md" />
+              <div>
+                <div className="flex items-center gap-2">
+                  <span className="font-extrabold text-sm text-slate-900 dark:text-white">{activeCategoryBudgetInfo.cat.name} Budget Envelope</span>
+                  <Badge variant="outline" className={`text-[10px] font-bold ${activeCategoryBudgetInfo.isOver ? "bg-rose-500/20 text-rose-600 border-rose-500/30" : "bg-emerald-500/20 text-emerald-600 border-emerald-500/30"}`}>
+                    {activeCategoryBudgetInfo.isOver ? "⚠️ OVER BUDGET" : "ON TRACK"}
+                  </Badge>
+                </div>
+                <span className="text-xs font-semibold text-slate-500 dark:text-slate-400 mt-0.5 block">
+                  Spent {activeCategoryBudgetInfo.spentFormatted} of {activeCategoryBudgetInfo.allocatedFormatted} allocated ({activeCategoryBudgetInfo.pct}% envelope usage)
+                </span>
+              </div>
+            </div>
+
+            <div className="text-right">
+              <span className="text-[10px] uppercase font-bold text-slate-400 block">Remaining Envelope Balance</span>
+              <span className={`text-lg font-black ${activeCategoryBudgetInfo.isOver ? "text-rose-600 dark:text-rose-400" : "text-emerald-600 dark:text-emerald-400"}`}>
+                {activeCategoryBudgetInfo.isOver ? `-${activeCategoryBudgetInfo.remainingFormatted}` : activeCategoryBudgetInfo.remainingFormatted}
+              </span>
+            </div>
+          </div>
+        )}
 
         {/* Date Filter Pills & Options */}
         <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3 pt-2 border-t border-slate-100">
