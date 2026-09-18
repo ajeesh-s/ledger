@@ -34,17 +34,26 @@ export function AppShellNavigation({ children }: { children: React.ReactNode }) 
 
   const isAdmin = activeEmail === "admin@ledger.com" || (session?.user as any)?.role === "admin";
 
-  const navItems = [
-    { label: "Dashboard", icon: LayoutDashboard, href: "/dashboard" },
-    { label: "Transactions", icon: Receipt, href: "/transactions" },
-    { label: "Budget", icon: PiggyBank, href: "/budget" },
-    { label: "Accounts", icon: Wallet, href: "/accounts" },
-    { label: "Debts", icon: TrendingDown, href: "/debts" },
-    { label: "Insights", icon: BarChart3, href: "/insights" },
-    { label: "Subs", icon: Repeat, href: "/subscriptions" },
-    { label: "Settings", icon: Settings, href: "/settings" },
-    ...(isAdmin ? [{ label: "👑 Admin", icon: ShieldAlert, href: "/admin" }] : []),
-  ];
+  React.useEffect(() => {
+    if (isAdmin && (pathname === "/dashboard" || pathname === "/transactions" || pathname === "/budget")) {
+      router.push("/admin" as any);
+    }
+  }, [isAdmin, pathname, router]);
+
+  const navItems = isAdmin
+    ? [
+        { label: "Backoffice Control", icon: ShieldAlert, href: "/admin" },
+      ]
+    : [
+        { label: "Dashboard", icon: LayoutDashboard, href: "/dashboard" },
+        { label: "Transactions", icon: Receipt, href: "/transactions" },
+        { label: "Budget", icon: PiggyBank, href: "/budget" },
+        { label: "Accounts", icon: Wallet, href: "/accounts" },
+        { label: "Debts", icon: TrendingDown, href: "/debts" },
+        { label: "Insights", icon: BarChart3, href: "/insights" },
+        { label: "Subs", icon: Repeat, href: "/subscriptions" },
+        { label: "Settings", icon: Settings, href: "/settings" },
+      ];
 
   const handleSignOut = async () => {
     await authClient.signOut();
@@ -137,15 +146,15 @@ export function AppShellNavigation({ children }: { children: React.ReactNode }) 
                       onClick={() => {
                         localStorage.setItem("ledger_user_email", "admin@ledger.com");
                         setDropdownOpen(false);
-                        window.location.reload();
+                        window.location.href = "/admin";
                       }}
                       className="w-full px-3 py-1.5 rounded-xl text-left hover:bg-emerald-50 text-slate-700 flex items-center justify-between cursor-pointer"
                     >
                       <div className="flex items-center gap-2">
                         <span>👑</span>
                         <div>
-                          <p className="font-bold text-slate-900">Admin User</p>
-                          <p className="text-[10px] text-slate-400">admin@ledger.com • USD</p>
+                          <p className="font-bold text-slate-900">Admin User (Backoffice)</p>
+                          <p className="text-[10px] text-slate-400">admin@ledger.com • Admin Portal</p>
                         </div>
                       </div>
                     </button>
@@ -155,7 +164,7 @@ export function AppShellNavigation({ children }: { children: React.ReactNode }) 
                       onClick={() => {
                         localStorage.setItem("ledger_user_email", "alex@ledger.com");
                         setDropdownOpen(false);
-                        window.location.reload();
+                        window.location.href = "/dashboard";
                       }}
                       className="w-full px-3 py-1.5 rounded-xl text-left hover:bg-emerald-50 text-slate-700 flex items-center justify-between cursor-pointer"
                     >
@@ -173,7 +182,7 @@ export function AppShellNavigation({ children }: { children: React.ReactNode }) 
                       onClick={() => {
                         localStorage.setItem("ledger_user_email", "demo@ledger.com");
                         setDropdownOpen(false);
-                        window.location.reload();
+                        window.location.href = "/dashboard";
                       }}
                       className="w-full px-3 py-1.5 rounded-xl text-left hover:bg-emerald-50 text-slate-700 flex items-center justify-between cursor-pointer"
                     >
