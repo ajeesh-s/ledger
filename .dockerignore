@@ -1,0 +1,16 @@
+.git
+.gitignore
+.env
+.env.local
+.env.production
+.turbo
+node_modules
+**/node_modules
+.next
+**/.next
+dist
+**/dist
+.pglite-data
+coverage
+README.md
+production_deployment_guide.md

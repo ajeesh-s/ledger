@@ -129,6 +129,37 @@ export default function SubscriptionsPage() {
     }
   };
 
+  const handleMarkPaid = async (sub: any) => {
+    try {
+      const accRes = await fetchApi<{ data: any[] }>("/v1/accounts");
+      const accs = accRes.data ?? [];
+      const primaryAcc = accs[0];
+      if (!primaryAcc) {
+        toast.show({ title: "No Account Found", message: "Please create an account first.", color: "red" });
+        return;
+      }
+
+      await fetchApi("/v1/transactions", {
+        method: "POST",
+        body: JSON.stringify({
+          accountId: primaryAcc.id,
+          amountMinor: (-Math.abs(Number(sub.amountMinor))).toString(),
+          currency: primaryAcc.currency || userCurrency || "GBP",
+          occurredOn: new Date().toISOString().split("T")[0]!,
+          note: `Subscription: ${sub.name}`,
+        }),
+      });
+
+      toast.show({
+        title: "Logged Subscription Payment!",
+        message: `Logged ${formatMoney(sub.amountMinor)} for ${sub.name}.`,
+        color: "teal",
+      });
+    } catch (err: any) {
+      toast.show({ title: "Error", message: err.message, color: "red" });
+    }
+  };
+
   const totalMonthlyCommitments = subscriptions
     .filter((s) => s.status === "active")
     .reduce((sum, s) => sum + Number(s.amountMinor) / 100, 0);
@@ -158,7 +189,7 @@ export default function SubscriptionsPage() {
               <TableHead>Due Day</TableHead>
               <TableHead className="text-right">Amount</TableHead>
               <TableHead>Status</TableHead>
-              <TableHead className="text-right w-20">Actions</TableHead>
+              <TableHead className="text-right w-44">Actions</TableHead>
             </TableRow>
           </TableHeader>
           <TableBody>
@@ -194,7 +225,15 @@ export default function SubscriptionsPage() {
                     </div>
                   </TableCell>
                   <TableCell className="text-right">
-                    <div className="flex items-center justify-end gap-1">
+                    <div className="flex items-center justify-end gap-1.5">
+                      <Button
+                        size="sm"
+                        variant="outline"
+                        onClick={() => handleMarkPaid(sub)}
+                        className="h-7 px-2 text-xs font-bold text-teal-700 border-teal-200 bg-teal-50 hover:bg-teal-100 cursor-pointer"
+                      >
+                        Mark Paid
+                      </Button>
                       <Button size="icon" variant="ghost" className="h-7 w-7 text-slate-500" onClick={() => openEditModal(sub)}>
                         <Pencil className="w-3.5 h-3.5" />
                       </Button>

@@ -23,9 +23,9 @@ import { relations, sql } from "drizzle-orm";
 
 // ─── Enums ──────────────────────────────────────────────────────────────────
 
-export const userRoleEnum = pgEnum("user_role", ["user", "admin"]);
+export const userRoleEnum = pgEnum("user_role", ["user", "admin", "super_admin"]);
 
-export const planEnum = pgEnum("plan", ["free", "pro", "lifetime"]);
+export const planEnum = pgEnum("plan", ["free", "pro"]);
 
 export const subscriptionStatusEnum = pgEnum("subscription_status", [
   "active",
@@ -73,11 +73,12 @@ export const auditActionEnum = pgEnum("audit_action", [
 export const users = pgTable(
   "users",
   {
-    id: uuid("id").primaryKey().defaultRandom(),
+    id: text("id").primaryKey(),
     email: text("email").notNull(),
     name: text("name").notNull(),
     emailVerified: boolean("email_verified").notNull().default(false),
     avatarUrl: text("avatar_url"),
+    image: text("image"),
     role: userRoleEnum("role").notNull().default("user"),
     locale: text("locale").notNull().default("en-GB"),
     // ISO 4217 three-letter code. Stored uppercase.
@@ -108,8 +109,8 @@ export const users = pgTable(
 export const sessions = pgTable(
   "sessions",
   {
-    id: uuid("id").primaryKey().defaultRandom(),
-    userId: uuid("user_id")
+    id: text("id").primaryKey(),
+    userId: text("user_id")
       .notNull()
       .references(() => users.id, { onDelete: "cascade" }),
     token: text("token").notNull(),
@@ -132,8 +133,8 @@ export const sessions = pgTable(
 export const accounts = pgTable(
   "auth_accounts",
   {
-    id: uuid("id").primaryKey().defaultRandom(),
-    userId: uuid("user_id")
+    id: text("id").primaryKey(),
+    userId: text("user_id")
       .notNull()
       .references(() => users.id, { onDelete: "cascade" }),
     accountId: text("account_id").notNull(),
@@ -141,6 +142,9 @@ export const accounts = pgTable(
     accessToken: text("access_token"),
     refreshToken: text("refresh_token"),
     idToken: text("id_token"),
+    accessTokenExpiresAt: timestamp("access_token_expires_at", { withTimezone: true }),
+    refreshTokenExpiresAt: timestamp("refresh_token_expires_at", { withTimezone: true }),
+    scope: text("scope"),
     expiresAt: timestamp("expires_at", { withTimezone: true }),
     password: text("password"),
     createdAt: timestamp("created_at", { withTimezone: true })
@@ -159,7 +163,7 @@ export const accounts = pgTable(
 );
 
 export const verifications = pgTable("verifications", {
-  id: uuid("id").primaryKey().defaultRandom(),
+  id: text("id").primaryKey(),
   identifier: text("identifier").notNull(),
   value: text("value").notNull(),
   expiresAt: timestamp("expires_at", { withTimezone: true }).notNull(),
@@ -177,7 +181,7 @@ export const subscriptions = pgTable(
   "subscriptions",
   {
     id: uuid("id").primaryKey().defaultRandom(),
-    userId: uuid("user_id")
+    userId: text("user_id")
       .notNull()
       .references(() => users.id, { onDelete: "cascade" }),
     plan: planEnum("plan").notNull().default("free"),
@@ -202,7 +206,7 @@ export const subscriptions = pgTable(
       .defaultNow(),
   },
   (t) => ({
-    userIdIdx: index("subscriptions_user_id_idx").on(t.userId),
+    userIdIdx: uniqueIndex("subscriptions_user_id_unique").on(t.userId),
     stripeCustomerIdx: index("subscriptions_stripe_customer_idx").on(
       t.stripeCustomerId
     ),
@@ -214,7 +218,7 @@ export const subscriptions = pgTable(
 export const userModules = pgTable(
   "user_modules",
   {
-    userId: uuid("user_id")
+    userId: text("user_id")
       .notNull()
       .references(() => users.id, { onDelete: "cascade" }),
     moduleKey: moduleKeyEnum("module_key").notNull(),
@@ -234,7 +238,7 @@ export const ledgerAccounts = pgTable(
   "ledger_accounts",
   {
     id: uuid("id").primaryKey().defaultRandom(),
-    userId: uuid("user_id")
+    userId: text("user_id")
       .notNull()
       .references(() => users.id, { onDelete: "cascade" }),
     name: text("name").notNull(),
@@ -266,7 +270,7 @@ export const categories = pgTable(
   {
     id: uuid("id").primaryKey().defaultRandom(),
     // NULL = system default category
-    userId: uuid("user_id").references(() => users.id, {
+    userId: text("user_id").references(() => users.id, {
       onDelete: "cascade",
     }),
     // NULL = top-level category
@@ -304,7 +308,7 @@ export const transactions = pgTable(
     id: uuid("id").primaryKey().defaultRandom(),
     // Client-generated UUID for offline sync. Same as id on web.
     clientId: uuid("client_id").notNull(),
-    userId: uuid("user_id")
+    userId: text("user_id")
       .notNull()
       .references(() => users.id, { onDelete: "cascade" }),
     accountId: uuid("account_id")
@@ -345,7 +349,7 @@ export const idempotencyKeys = pgTable(
   "idempotency_keys",
   {
     key: text("key").notNull(),
-    userId: uuid("user_id")
+    userId: text("user_id")
       .notNull()
       .references(() => users.id, { onDelete: "cascade" }),
     // The resource ID that was created (for returning the same response).
@@ -370,7 +374,7 @@ export const budgetPeriods = pgTable(
   "budget_periods",
   {
     id: uuid("id").primaryKey().defaultRandom(),
-    userId: uuid("user_id")
+    userId: text("user_id")
       .notNull()
       .references(() => users.id, { onDelete: "cascade" }),
     startDate: date("start_date").notNull(),
@@ -423,7 +427,7 @@ export const debts = pgTable(
   "debts",
   {
     id: uuid("id").primaryKey().defaultRandom(),
-    userId: uuid("user_id")
+    userId: text("user_id")
       .notNull()
       .references(() => users.id, { onDelete: "cascade" }),
     name: text("name").notNull(),
@@ -452,7 +456,7 @@ export const debts = pgTable(
 
 export const debtPlans = pgTable("debt_plans", {
   id: uuid("id").primaryKey().defaultRandom(),
-  userId: uuid("user_id")
+  userId: text("user_id")
     .notNull()
     .references(() => users.id, { onDelete: "cascade" }),
   strategy: debtStrategyEnum("strategy").notNull().default("avalanche"),
@@ -476,7 +480,7 @@ export const debtPayments = pgTable(
     debtId: uuid("debt_id")
       .notNull()
       .references(() => debts.id, { onDelete: "cascade" }),
-    userId: uuid("user_id")
+    userId: text("user_id")
       .notNull()
       .references(() => users.id, { onDelete: "cascade" }),
     amountMinor: bigint("amount_minor", { mode: "bigint" }).notNull(),
@@ -497,7 +501,7 @@ export const goals = pgTable(
   "goals",
   {
     id: uuid("id").primaryKey().defaultRandom(),
-    userId: uuid("user_id")
+    userId: text("user_id")
       .notNull()
       .references(() => users.id, { onDelete: "cascade" }),
     name: text("name").notNull(),
@@ -527,7 +531,7 @@ export const sinkingFunds = pgTable(
   "sinking_funds",
   {
     id: uuid("id").primaryKey().defaultRandom(),
-    userId: uuid("user_id")
+    userId: text("user_id")
       .notNull()
       .references(() => users.id, { onDelete: "cascade" }),
     name: text("name").notNull(),
@@ -557,7 +561,7 @@ export const userSubscriptions = pgTable(
   "user_subscriptions",
   {
     id: uuid("id").primaryKey().defaultRandom(),
-    userId: uuid("user_id")
+    userId: text("user_id")
       .notNull()
       .references(() => users.id, { onDelete: "cascade" }),
     name: text("name").notNull(),
@@ -592,7 +596,7 @@ export const insights = pgTable(
   "insights",
   {
     id: uuid("id").primaryKey().defaultRandom(),
-    userId: uuid("user_id")
+    userId: text("user_id")
       .notNull()
       .references(() => users.id, { onDelete: "cascade" }),
     periodId: uuid("period_id").references(() => budgetPeriods.id, {
@@ -622,7 +626,7 @@ export const auditLog = pgTable(
   {
     id: uuid("id").primaryKey().defaultRandom(),
     // Admin user who performed the action.
-    actorId: uuid("actor_id")
+    actorId: text("actor_id")
       .notNull()
       .references(() => users.id, { onDelete: "restrict" }),
     action: auditActionEnum("action").notNull(),

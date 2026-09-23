@@ -8,6 +8,7 @@ import * as schema from "@ledger/db/schema";
 import { isNull } from "drizzle-orm";
 
 export const auth = betterAuth({
+  baseURL: process.env["BETTER_AUTH_URL"] ?? "http://localhost:4000",
   database: drizzleAdapter(db, {
     provider: "pg",
     schema: {
@@ -17,11 +18,20 @@ export const auth = betterAuth({
       verification: schema.verifications,
     },
   }),
+  trustedOrigins: [
+    process.env["WEB_URL"] ?? "http://localhost:3000",
+  ],
   emailAndPassword: {
     enabled: true,
     autoSignIn: true,
     minPasswordLength: 8,
   },
+  onAPIError: {
+    onError(error, ctx) {
+      console.error("Detailed Better Auth Error:", error);
+    },
+  },
+
   session: {
     expiresIn: 60 * 60 * 24 * 7, // 7 days
     updateAge: 60 * 60 * 24, // 1 day
@@ -43,41 +53,82 @@ export const auth = betterAuth({
 
             const parentMap = new Map<string, string>(); // oldParentId -> newParentId
 
-            // 1. Insert top-level categories first
-            const topLevels = systemCats.filter((c: any) => !c.parentId);
-            for (const top of topLevels) {
-              const [inserted] = await db
-                .insert(schema.categories)
-                .values({
-                  userId: user.id,
-                  parentId: null,
-                  kind: top.kind,
-                  name: top.name,
-                  iconKey: top.iconKey,
-                  colour: top.colour,
-                  sortOrder: top.sortOrder,
-                })
-                .returning({ id: schema.categories.id });
+            if (systemCats.length > 0) {
+              // 1. Insert top-level categories first
+              const topLevels = systemCats.filter((c: any) => !c.parentId);
+              for (const top of topLevels) {
+                const [inserted] = await db
+                  .insert(schema.categories)
+                  .values({
+                    userId: user.id,
+                    parentId: null,
+                    kind: top.kind,
+                    name: top.name,
+                    iconKey: top.iconKey,
+                    colour: top.colour,
+                    sortOrder: top.sortOrder,
+                  })
+                  .returning({ id: schema.categories.id });
 
-              if (inserted) {
-                parentMap.set(top.id, inserted.id);
+                if (inserted) {
+                  parentMap.set(top.id, inserted.id);
+                }
               }
-            }
 
-            // 2. Insert subcategories
-            const subCategories = systemCats.filter((c: any) => c.parentId);
-            for (const sub of subCategories) {
-              const newParentId = parentMap.get(sub.parentId!);
-              if (newParentId) {
-                await db.insert(schema.categories).values({
-                  userId: user.id,
-                  parentId: newParentId,
-                  kind: sub.kind,
-                  name: sub.name,
-                  iconKey: sub.iconKey,
-                  colour: sub.colour,
-                  sortOrder: sub.sortOrder,
-                });
+              // 2. Insert subcategories
+              const subCategories = systemCats.filter((c: any) => c.parentId);
+              for (const sub of subCategories) {
+                const newParentId = parentMap.get(sub.parentId!);
+                if (newParentId) {
+                  await db.insert(schema.categories).values({
+                    userId: user.id,
+                    parentId: newParentId,
+                    kind: sub.kind,
+                    name: sub.name,
+                    iconKey: sub.iconKey,
+                    colour: sub.colour,
+                    sortOrder: sub.sortOrder,
+                  });
+                }
+              }
+            } else {
+              // Fallback to static seed table from @ledger/core if DB system categories table is empty
+              const { STATIC_DEFAULT_CATEGORIES } = await import("@ledger/core");
+
+              const topLevels = STATIC_DEFAULT_CATEGORIES.filter((c) => !c.parentId);
+              for (const top of topLevels) {
+                const [inserted] = await db
+                  .insert(schema.categories)
+                  .values({
+                    userId: user.id,
+                    parentId: null,
+                    kind: top.kind,
+                    name: top.name,
+                    iconKey: top.iconKey,
+                    colour: top.colour,
+                    sortOrder: 0,
+                  })
+                  .returning({ id: schema.categories.id });
+
+                if (inserted) {
+                  parentMap.set(top.id, inserted.id);
+                }
+              }
+
+              const subCategories = STATIC_DEFAULT_CATEGORIES.filter((c) => c.parentId);
+              for (const sub of subCategories) {
+                const newParentId = parentMap.get(sub.parentId!);
+                if (newParentId) {
+                  await db.insert(schema.categories).values({
+                    userId: user.id,
+                    parentId: newParentId,
+                    kind: sub.kind,
+                    name: sub.name,
+                    iconKey: sub.iconKey,
+                    colour: sub.colour,
+                    sortOrder: 0,
+                  });
+                }
               }
             }
           } catch (err) {

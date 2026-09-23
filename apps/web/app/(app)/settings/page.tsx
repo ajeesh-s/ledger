@@ -323,6 +323,8 @@ export default function SettingsPage() {
           <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
             {filteredCategories.map((cat) => {
               const isDefaultBase = cat.isSystemDefault || cat.isImmutable;
+              const parentCat = categories.find((p) => p.id === cat.parentId);
+
               return (
                 <motion.div key={cat.id} whileHover={{ y: -2 }}>
                   <Card className="p-4 bg-white border border-slate-200 shadow-sm hover:shadow transition-all">
@@ -336,19 +338,26 @@ export default function SettingsPage() {
                               {cat.kind}
                             </Badge>
                           </div>
-                          <div className="flex items-center gap-1.5 mt-0.5">
+                          <div className="flex flex-wrap items-center gap-1.5 mt-1">
+                            {parentCat && (
+                              <span className="inline-flex items-center gap-1 text-[10px] font-bold text-indigo-700 bg-indigo-50 px-1.5 py-0.5 rounded border border-indigo-200">
+                                ↳ Subcategory of {parentCat.name}
+                              </span>
+                            )}
                             {isDefaultBase ? (
                               <span className="inline-flex items-center gap-1 text-[10px] font-bold text-teal-700 bg-teal-50 px-1.5 py-0.5 rounded border border-teal-200">
-                                <Tag className="w-2.5 h-2.5" /> Admin Base Default
+                                <Tag className="w-2.5 h-2.5" /> Static Base Seed
                               </span>
                             ) : (
-                              <span className="text-[10px] font-medium text-slate-500">Custom Category</span>
+                              <span className="inline-flex items-center gap-1 text-[10px] font-medium text-slate-600 bg-slate-100 px-1.5 py-0.5 rounded">
+                                Custom Category
+                              </span>
                             )}
                           </div>
                         </div>
                       </div>
 
-                      {/* Action buttons: Edit and Delete available for EVERY category */}
+                      {/* Action buttons: Edit and Delete available for EVERY category & subcategory */}
                       <div className="flex items-center gap-1">
                         <Button size="icon" variant="ghost" className="h-8 w-8 text-slate-500 hover:text-teal-600 hover:bg-teal-50" onClick={() => openEditCategory(cat)} title="Edit category name & details">
                           <Pencil className="w-3.5 h-3.5" />

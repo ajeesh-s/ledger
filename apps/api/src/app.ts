@@ -9,6 +9,7 @@ import { toNodeHandler } from "better-auth/node";
 import { errorHandler } from "./plugins/error-handler.js";
 import { v1Routes } from "./routes/v1/index.js";
 import { auth } from "./auth.js";
+import { seed } from "@ledger/db";
 
 // Ensure BigInt values serialize to JSON strings safely
 (BigInt.prototype as any).toJSON = function () {
@@ -16,6 +17,16 @@ import { auth } from "./auth.js";
 };
 
 export async function buildApp() {
+  // In non-production (dev/test): auto-run seed to ensure DB tables + demo data exist.
+  // In production: skip this — use `pnpm --filter @ledger/db db:push` as a deploy step.
+  if (process.env.NODE_ENV !== "production") {
+    try {
+      await seed();
+    } catch (seedErr) {
+      console.warn("DB Auto-seed warning (dev):", seedErr);
+    }
+  }
+
   const app = Fastify({
     logger: {
       level: process.env["LOG_LEVEL"] ?? "info",
@@ -23,14 +34,28 @@ export async function buildApp() {
   });
 
   // ─── Plugins ────────────────────────────────────────────────────────────
+  const allowedOrigins = [
+    process.env["WEB_URL"] ?? "http://localhost:3000",
+    "http://localhost:3000",
+    "http://localhost:3001",
+  ].filter(Boolean);
+
   await app.register(cors, {
-    origin: process.env["WEB_URL"] ?? "http://localhost:3000",
+    origin: (origin, cb) => {
+      if (!origin || allowedOrigins.includes(origin)) {
+        cb(null, true);
+      } else {
+        cb(new Error("Not allowed by CORS"), false);
+      }
+    },
     credentials: true,
   });
 
+  // General rate limit: 100 requests/min per IP
   await app.register(rateLimit, {
     max: 100,
     timeWindow: "1 minute",
+    keyGenerator: (req) => req.ip,
   });
 
   // ─── Error handler ──────────────────────────────────────────────────────
@@ -40,8 +65,62 @@ export async function buildApp() {
   app.get("/health", async () => ({ status: "ok", timestamp: new Date().toISOString() }));
 
   // ─── Better Auth handler ──────────────────────────────────────────────────
-  app.all("/api/auth/*", async (req, reply) => {
-    return toNodeHandler(auth)(req.raw, reply.raw);
+  app.all("/api/auth/*", {
+    config: {
+      rateLimit: {
+        max: 20,
+        timeWindow: "15 minutes",
+        keyGenerator: (req: any) => `auth:${req.ip}`,
+        errorResponseBuilder: () => ({
+          error: { code: "RATE_LIMITED", message: "Too many authentication attempts. Please try again later." },
+        }),
+      },
+    },
+  }, async (req, reply) => {
+    const url = new URL(req.url, `${req.protocol}://${req.hostname}`);
+    const headers = new Headers();
+    for (const [key, val] of Object.entries(req.headers)) {
+      if (val !== undefined) {
+        if (Array.isArray(val)) {
+          val.forEach((v) => headers.append(key, v));
+        } else {
+          headers.set(key, val as string);
+        }
+      }
+    }
+
+    const body = ["GET", "HEAD"].includes(req.method)
+      ? undefined
+      : typeof req.body === "string"
+      ? req.body
+      : req.body
+      ? JSON.stringify(req.body)
+      : undefined;
+
+    const webReq = new Request(url.toString(), {
+      method: req.method,
+      headers,
+      body: body ?? null,
+    });
+
+    try {
+      const webRes = await auth.handler(webReq);
+
+      reply.status(webRes.status);
+      webRes.headers.forEach((value, key) => {
+        if (key.toLowerCase() === "set-cookie") {
+          reply.header("set-cookie", value);
+        } else {
+          reply.header(key, value);
+        }
+      });
+
+      const responseText = await webRes.text();
+      return reply.send(responseText);
+    } catch (err: any) {
+      console.error("Auth Handler Bridge Error:", err);
+      return reply.status(500).send({ error: "Authentication failed", details: err?.message || String(err) });
+    }
   });
 
   // ─── API v1 routes ────────────────────────────────────────────────────────

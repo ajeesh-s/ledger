@@ -38,6 +38,7 @@ export function ThemeProvider({ children }: { children: React.ReactNode }) {
       }
 
       setResolvedTheme(active);
+      root.setAttribute("data-theme", currentTheme);
 
       if (active === "dark") {
         root.classList.add("dark");
@@ -59,6 +60,7 @@ export function ThemeProvider({ children }: { children: React.ReactNode }) {
       mediaQuery.addEventListener("change", handleChange);
       return () => mediaQuery.removeEventListener("change", handleChange);
     }
+    return undefined;
   }, [theme]);
 
   const setTheme = (newTheme: Theme) => {

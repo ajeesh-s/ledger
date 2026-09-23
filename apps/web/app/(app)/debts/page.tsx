@@ -10,6 +10,7 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription } from "@/components/ui/dialog";
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Badge } from "@/components/ui/badge";
 import { Plus, Snowflake, Flame, Trash2, Pencil, CheckCircle2, TrendingDown } from "lucide-react";
 import { motion } from "framer-motion";
@@ -118,6 +119,74 @@ export default function DebtsPage() {
     }
   };
 
+  const [paymentModalOpen, setPaymentModalOpen] = useState(false);
+  const [selectedDebtForPayment, setSelectedDebtForPayment] = useState<any | null>(null);
+  const [paymentAmount, setPaymentAmount] = useState<number | string>(0);
+  const [paymentAccount, setPaymentAccount] = useState<string>("");
+  const [userAccounts, setUserAccounts] = useState<any[]>([]);
+
+  const openPaymentModal = async (debt: any) => {
+    setSelectedDebtForPayment(debt);
+    setMinPayment(Number(debt.minimumPaymentMinor) / 100);
+    setPaymentAmount(Number(debt.minimumPaymentMinor) / 100);
+    
+    try {
+      const accRes = await fetchApi<{ data: any[] }>("/v1/accounts");
+      const accs = accRes.data ?? [];
+      setUserAccounts(accs);
+      if (accs.length > 0) setPaymentAccount(accs[0].id);
+    } catch (_) {}
+
+    setPaymentModalOpen(true);
+  };
+
+  const handleConfirmPayment = async () => {
+    if (!selectedDebtForPayment || !paymentAmount || Number(paymentAmount) <= 0) {
+      toast.show({ title: "Invalid Amount", message: "Please enter a valid payment amount.", color: "red" });
+      return;
+    }
+
+    try {
+      const pAmt = Number(paymentAmount);
+      const newBalMinor = Math.max(0, Number(selectedDebtForPayment.balanceMinor) - Math.round(pAmt * 100)).toString();
+
+      // 1. Update debt balance
+      await fetchApi(`/v1/debts/${selectedDebtForPayment.id}`, {
+        method: "PATCH",
+        body: JSON.stringify({ balanceMinor: newBalMinor }),
+      });
+
+      // 2. Log transaction if paymentAccount selected
+      if (paymentAccount) {
+        const pAcc = userAccounts.find(a => a.id === paymentAccount);
+        const accCurr = pAcc?.currency || currency;
+        const minor = Math.round(-Math.abs(pAmt) * 100).toString();
+
+        await fetchApi("/v1/transactions", {
+          method: "POST",
+          body: JSON.stringify({
+            accountId: paymentAccount,
+            amountMinor: minor.toString(),
+            currency: accCurr,
+            occurredOn: new Date().toISOString().split("T")[0]!,
+            note: `Debt Payment: ${selectedDebtForPayment.name}`,
+          }),
+        });
+      }
+
+      toast.show({
+        title: "Payment Logged!",
+        message: `Serviced ${symbol}${pAmt.toFixed(2)} towards ${selectedDebtForPayment.name}.`,
+        color: "teal",
+      });
+
+      setPaymentModalOpen(false);
+      loadDebts();
+    } catch (err: any) {
+      toast.show({ title: "Error", message: err.message, color: "red" });
+    }
+  };
+
   const currency = userCurrency || "GBP";
   const snowball = payoffPlans?.snowball;
   const avalanche = payoffPlans?.avalanche;
@@ -206,7 +275,7 @@ export default function DebtsPage() {
               <TableHead className="text-right">Balance</TableHead>
               <TableHead className="text-right">APR %</TableHead>
               <TableHead className="text-right">Min Monthly</TableHead>
-              <TableHead className="text-right w-20">Actions</TableHead>
+              <TableHead className="text-right w-44">Actions</TableHead>
             </TableRow>
           </TableHeader>
           <TableBody>
@@ -238,7 +307,15 @@ export default function DebtsPage() {
                     {format(fromMinorUnits(BigInt(d.minimumPaymentMinor), d.currency ?? "GBP"))}
                   </TableCell>
                   <TableCell className="text-right">
-                    <div className="flex items-center justify-end gap-1">
+                    <div className="flex items-center justify-end gap-1.5">
+                      <Button
+                        size="sm"
+                        variant="outline"
+                        onClick={() => openPaymentModal(d)}
+                        className="h-7 px-2.5 text-xs font-bold text-emerald-700 border-emerald-200 bg-emerald-50 hover:bg-emerald-100 cursor-pointer"
+                      >
+                        Log Payment
+                      </Button>
                       <Button size="icon" variant="ghost" className="h-7 w-7 text-slate-500" onClick={() => openEditModal(d)}>
                         <Pencil className="w-3.5 h-3.5" />
                       </Button>
@@ -300,6 +377,54 @@ export default function DebtsPage() {
             <div className="flex justify-end gap-2 pt-2">
               <Button variant="ghost" onClick={() => setModalOpen(false)}>Cancel</Button>
               <Button onClick={handleSaveDebt}>Save Debt</Button>
+            </div>
+          </div>
+        </DialogContent>
+      </Dialog>
+
+      {/* 1-Click Log Debt Payment Modal */}
+      <Dialog open={paymentModalOpen} onOpenChange={setPaymentModalOpen}>
+        <DialogContent className="sm:max-w-md">
+          <DialogHeader>
+            <DialogTitle>Log Debt Payment</DialogTitle>
+            <DialogDescription>
+              Service {selectedDebtForPayment?.name} — reduces balance & logs transaction in 1 click
+            </DialogDescription>
+          </DialogHeader>
+
+          <div className="space-y-4 pt-2">
+            <AmountInput
+              label={`Payment Amount (${symbol})`}
+              value={paymentAmount}
+              onChange={setPaymentAmount}
+              quickPills
+              required
+            />
+
+            <div className="space-y-1.5">
+              <label className="text-xs font-bold text-slate-700">Source Account Envelope</label>
+              <Select value={paymentAccount} onValueChange={setPaymentAccount}>
+                <SelectTrigger className="w-full">
+                  <SelectValue placeholder="Select Source Account" />
+                </SelectTrigger>
+                <SelectContent>
+                  {userAccounts.map((acc) => (
+                    <SelectItem key={acc.id} value={acc.id}>
+                      {acc.name} ({acc.currency})
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+            </div>
+
+            <div className="flex justify-end gap-2 pt-3">
+              <Button variant="ghost" onClick={() => setPaymentModalOpen(false)}>Cancel</Button>
+              <Button
+                onClick={handleConfirmPayment}
+                className="bg-emerald-600 hover:bg-emerald-500 text-white font-bold"
+              >
+                Confirm & Log Payment
+              </Button>
             </div>
           </div>
         </DialogContent>

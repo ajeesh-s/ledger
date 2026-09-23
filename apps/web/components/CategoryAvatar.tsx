@@ -75,8 +75,8 @@ export const CATEGORY_ICON_LIBRARY = [
 const ICON_MAP = new Map(CATEGORY_ICON_LIBRARY.map((item) => [item.key, item.icon]));
 
 interface CategoryAvatarProps {
-  iconKey?: string | null;
-  colour?: string | null;
+  iconKey?: string | null | undefined;
+  colour?: string | null | undefined;
   size?: number | string;
   radius?: number | string;
 }

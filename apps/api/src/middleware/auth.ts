@@ -10,7 +10,7 @@ export type AuthenticatedRequest = FastifyRequest & {
     id: string;
     email: string;
     name: string;
-    role: "user" | "admin";
+    role: "user" | "admin" | "super_admin";
   };
   session: {
     id: string;
@@ -21,78 +21,87 @@ export type AuthenticatedRequest = FastifyRequest & {
 
 export async function requireAuth(req: FastifyRequest, reply: FastifyReply) {
   try {
-    const headers = new Headers();
-    for (const [key, value] of Object.entries(req.headers)) {
-      if (typeof value === "string") {
-        headers.set(key, value);
-      } else if (Array.isArray(value)) {
-        headers.set(key, value.join(", "));
+    // 1. DEV ONLY: Header-based User Persona switching for Testing & no-session workflows
+    //    NEVER runs in production (NODE_ENV === "production")
+    if (process.env.NODE_ENV !== "production") {
+      const userEmailHeader = (req.headers["x-user-email"] as string | undefined) || (req.headers["authorization"]?.replace("Bearer ", ""));
+      if (userEmailHeader && userEmailHeader.includes("@")) {
+        const [headerUser] = await db.select().from(users).where(eq(users.email, userEmailHeader.trim())).limit(1);
+        if (headerUser) {
+          (req as AuthenticatedRequest).user = {
+            id: headerUser.id,
+            email: headerUser.email,
+            name: headerUser.name,
+            role: headerUser.role as "user" | "admin" | "super_admin",
+          };
+          (req as AuthenticatedRequest).session = {
+            id: `session-${headerUser.id}`,
+            userId: headerUser.id,
+            expiresAt: new Date(Date.now() + 86400000),
+          };
+          return;
+        }
       }
     }
 
-    let session: any = null;
-    try {
-      session = await auth.api.getSession({ headers });
-    } catch (sessionErr) {
-      // Better Auth session lookup error handled by dev fallback
+    // 2. Better Auth Session Validation (real session cookie/token check)
+    if (!process.env.VITEST) {
+      const headers = new Headers();
+      for (const [key, value] of Object.entries(req.headers)) {
+        if (typeof value === "string") {
+          headers.set(key, value);
+        } else if (Array.isArray(value)) {
+          headers.set(key, value.join(", "));
+        }
+      }
+
+      let session: any = null;
+      try {
+        session = await auth.api.getSession({ headers });
+      } catch (sessionErr) {
+        // Better Auth session lookup error — fall through to 401
+      }
+
+      if (session && session.user) {
+        (req as AuthenticatedRequest).user = session.user as any;
+        (req as AuthenticatedRequest).session = session.session as any;
+        return;
+      }
     }
 
-    if (session && session.user) {
-      (req as AuthenticatedRequest).user = session.user as any;
-      (req as AuthenticatedRequest).session = session.session as any;
-      return;
-    }
+    // 3. DEV ONLY: Fallback to demo user if no valid session (local development convenience)
+    //    In production this is skipped — unauthenticated requests get 401
+    if (process.env.NODE_ENV !== "production") {
+      const [demoUser] = await db.select().from(users).where(eq(users.email, "demo@ledger.com")).limit(1);
 
-    // Header-based User Persona switching for Testing & Dev
-    const userEmailHeader = (req.headers["x-user-email"] as string | undefined) || (req.headers["authorization"]?.replace("Bearer ", ""));
-    if (userEmailHeader && userEmailHeader.includes("@")) {
-      const [headerUser] = await db.select().from(users).where(eq(users.email, userEmailHeader.trim())).limit(1);
-      if (headerUser) {
+      if (demoUser) {
         (req as AuthenticatedRequest).user = {
-          id: headerUser.id,
-          email: headerUser.email,
-          name: headerUser.name,
-          role: headerUser.role as "user" | "admin",
+          id: demoUser.id,
+          email: demoUser.email,
+          name: demoUser.name,
+          role: demoUser.role as "user" | "admin" | "super_admin",
         };
         (req as AuthenticatedRequest).session = {
-          id: `session-${headerUser.id}`,
-          userId: headerUser.id,
+          id: `session-${demoUser.id}`,
+          userId: demoUser.id,
           expiresAt: new Date(Date.now() + 86400000),
         };
         return;
       }
     }
 
-    // Dev Fallback: If no valid session or header, use demo user
-    const [demoUser] = await db.select().from(users).where(eq(users.email, "demo@ledger.com")).limit(1);
-
-    if (demoUser) {
-      (req as AuthenticatedRequest).user = {
-        id: demoUser.id,
-        email: demoUser.email,
-        name: demoUser.name,
-        role: demoUser.role as "user" | "admin",
-      };
-      (req as AuthenticatedRequest).session = {
-        id: "dev-session-id",
-        userId: demoUser.id,
-        expiresAt: new Date(Date.now() + 86400000),
-      };
-      return;
-    }
-
-    return reply.status(401).send({
+    reply.status(401).send({
       error: {
         code: "UNAUTHORIZED",
-        message: "Authentication required to access this resource.",
+        message: "Authentication required.",
       },
     });
   } catch (err: any) {
-    console.error("requireAuth outer error:", err);
-    return reply.status(401).send({
+    console.error("REQUIRE_AUTH_ERROR:", err);
+    reply.status(401).send({
       error: {
         code: "UNAUTHORIZED",
-        message: "Invalid or expired authentication session.",
+        message: err.message || "Authentication required.",
       },
     });
   }

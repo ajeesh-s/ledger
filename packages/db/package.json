@@ -18,6 +18,7 @@
   },
   "dependencies": {
     "@electric-sql/pglite": "^0.5.8",
+    "better-auth": "latest",
     "drizzle-orm": "^0.39.1",
     "pg": "^8.12.0"
   },

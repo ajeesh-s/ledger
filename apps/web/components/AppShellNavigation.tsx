@@ -17,29 +17,71 @@ import {
   Repeat,
   Settings,
   LogOut,
-  User,
-  Sparkles,
   ShieldAlert,
 } from "lucide-react";
+
+import { QuickLogModal } from "@/components/QuickLogModal";
+import { SubscriptionModal } from "@/components/SubscriptionModal";
+import { ProBadge } from "@/components/ProBadge";
+import { Plus, Zap, Crown } from "lucide-react";
+import { fetchApi } from "@/lib/api";
 
 export function AppShellNavigation({ children }: { children: React.ReactNode }) {
   const pathname = usePathname();
   const router = useRouter();
   const { data: session } = authClient.useSession();
   const [dropdownOpen, setDropdownOpen] = React.useState(false);
-
-  const activeEmail =
-    typeof window !== "undefined" && localStorage.getItem("ledger_user_email")
-      ? localStorage.getItem("ledger_user_email")
-      : "demo@ledger.com";
-
-  const isAdmin = activeEmail === "admin@ledger.com" || (session?.user as any)?.role === "admin";
+  const [quickLogOpen, setQuickLogOpen] = React.useState(false);
+  const [subscriptionModalOpen, setSubscriptionModalOpen] = React.useState(false);
+  const [mounted, setMounted] = React.useState(false);
+  const [activeEmail, setActiveEmail] = React.useState<string>("demo@ledger.com");
 
   React.useEffect(() => {
-    if (isAdmin && (pathname === "/dashboard" || pathname === "/transactions" || pathname === "/budget")) {
+    setMounted(true);
+    const stored = localStorage.getItem("ledger_user_email");
+    if (stored) {
+      setActiveEmail(stored);
+    }
+  }, []);
+
+  const [userPlan, setUserPlan] = React.useState<"free" | "pro">("free");
+
+  React.useEffect(() => {
+    fetchApi<{ data: any }>("/v1/users/me")
+      .then((res) => {
+        if (res.data?.planTier) {
+          setUserPlan(res.data.planTier === "pro" ? "pro" : "free");
+        }
+      })
+      .catch(() => {});
+  }, [activeEmail]);
+
+  React.useEffect(() => {
+    const handleKeyDown = (e: KeyboardEvent) => {
+      const activeElement = document.activeElement;
+      const isInput =
+        activeElement instanceof HTMLInputElement ||
+        activeElement instanceof HTMLTextAreaElement ||
+        activeElement instanceof HTMLSelectElement ||
+        (activeElement as HTMLElement)?.isContentEditable;
+
+      if (!isInput && (e.key === "n" || e.key === "N")) {
+        e.preventDefault();
+        setQuickLogOpen(true);
+      }
+    };
+
+    window.addEventListener("keydown", handleKeyDown);
+    return () => window.removeEventListener("keydown", handleKeyDown);
+  }, []);
+
+  const isAdmin = activeEmail === "admin@ledger.com" || (session?.user as any)?.role === "admin" || (session?.user as any)?.role === "super_admin";
+
+  React.useEffect(() => {
+    if (mounted && isAdmin && pathname !== "/admin") {
       router.push("/admin" as any);
     }
-  }, [isAdmin, pathname, router]);
+  }, [mounted, isAdmin, pathname, router]);
 
   const navItems = isAdmin
     ? [
@@ -62,24 +104,20 @@ export function AppShellNavigation({ children }: { children: React.ReactNode }) 
   };
 
   return (
-    <div className="min-h-screen bg-slate-50/50 flex flex-col relative">
+    <div className="min-h-screen bg-[var(--color-bg)] flex flex-col relative text-[var(--color-text-primary)]">
       <ToastContainer />
 
       {/* Floating Glassmorphic Top Navbar */}
-      <header className="sticky top-0 z-50 glass-nav">
+      <header className="sticky top-0 z-50 glass-nav border-b border-[var(--color-border)]">
         <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 h-16 flex items-center justify-between">
-          {/* Logo */}
-          <Link href="/dashboard" className="flex items-center gap-2.5 group">
-            <div className="w-9 h-9 rounded-xl bg-gradient-to-tr from-emerald-600 to-teal-500 flex items-center justify-center text-white font-extrabold text-lg shadow-md shadow-emerald-600/30 group-hover:scale-105 transition-transform">
-              L
-            </div>
-            <span className="text-xl font-extrabold tracking-tight bg-gradient-to-r from-slate-900 via-emerald-950 to-emerald-700 bg-clip-text text-transparent">
-              Ledger
-            </span>
+          {/* Calm Coins Brand Logo */}
+          <Link href="/dashboard" className="flex items-center gap-2.5 group cursor-pointer">
+            <img src="/horizontal-light.svg" alt="Calm Coins" className="h-8 w-auto dark:hidden" />
+            <img src="/horizontal-dark.svg" alt="Calm Coins" className="h-8 w-auto hidden dark:block" />
           </Link>
 
           {/* Navigation Items (Pills) */}
-          <nav className="hidden md:flex items-center gap-1 p-1 bg-slate-100/80 dark:bg-slate-800/80 rounded-full border border-slate-200/60 dark:border-slate-700/60 shadow-xs">
+          <nav className="hidden md:flex items-center gap-1 p-1 bg-[var(--color-surface-2)] rounded-full border border-[var(--color-border)] shadow-xs">
             {navItems.map((item) => {
               const isActive = pathname === item.href;
               const IconComp = item.icon;
@@ -90,13 +128,13 @@ export function AppShellNavigation({ children }: { children: React.ReactNode }) 
                     whileHover={{ scale: 1.03 }}
                     whileTap={{ scale: 0.97 }}
                     className={`relative px-3.5 py-1.5 rounded-full flex items-center gap-2 text-xs font-bold transition-colors cursor-pointer ${
-                      isActive ? "text-white" : "text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white"
+                      isActive ? "text-[var(--color-on-primary)]" : "text-[var(--color-text-secondary)] hover:text-[var(--color-text-primary)]"
                     }`}
                   >
                     {isActive && (
                       <motion.div
                         layoutId="activePill"
-                        className="absolute inset-0 bg-gradient-to-r from-emerald-600 to-teal-600 rounded-full shadow-md shadow-emerald-600/25 z-0"
+                        className="absolute inset-0 bg-[var(--color-primary)] rounded-full shadow-md shadow-burgundy-800/20 z-0"
                         transition={{ type: "spring", stiffness: 450, damping: 35 }}
                       />
                     )}
@@ -108,8 +146,43 @@ export function AppShellNavigation({ children }: { children: React.ReactNode }) 
             })}
           </nav>
 
-          {/* Right Header Actions: Theme Toggle & Profile Dropdown */}
+          {/* Right Header Actions */}
           <div className="flex items-center gap-2">
+            {!isAdmin && userPlan === "pro" && (
+              <ProBadge
+                size="md"
+                variant="glowing"
+                onClick={() => setSubscriptionModalOpen(true)}
+              />
+            )}
+
+            {!isAdmin && userPlan === "free" && (
+              <motion.button
+                whileHover={{ scale: 1.05 }}
+                whileTap={{ scale: 0.95 }}
+                type="button"
+                onClick={() => setSubscriptionModalOpen(true)}
+                className="hidden sm:flex items-center gap-1.5 px-3.5 py-1.5 rounded-full bg-[var(--color-secondary)] text-[var(--color-on-primary)] text-xs font-black shadow-md hover:shadow-lg transition-all cursor-pointer border border-[var(--color-secondary-text)]/20"
+              >
+                <Crown className="w-3.5 h-3.5" />
+                <span>Upgrade to Pro</span>
+              </motion.button>
+            )}
+
+            {!isAdmin && (
+              <motion.button
+                whileHover={{ scale: 1.05 }}
+                whileTap={{ scale: 0.95 }}
+                type="button"
+                onClick={() => setQuickLogOpen(true)}
+                className="hidden sm:flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-[var(--color-primary)] hover:bg-[var(--color-primary-hover)] text-[var(--color-on-primary)] text-xs font-extrabold shadow-md transition-all cursor-pointer"
+              >
+                <Zap className="w-3.5 h-3.5" />
+                <span>+ Quick Log</span>
+                <kbd className="hidden lg:inline-block px-1 py-0.2 text-[9px] bg-white/20 rounded font-mono">N</kbd>
+              </motion.button>
+            )}
+
             <ThemeToggle compact />
 
             {/* Profile Dropdown */}
@@ -117,12 +190,13 @@ export function AppShellNavigation({ children }: { children: React.ReactNode }) 
               <button
                 type="button"
                 onClick={() => setDropdownOpen(!dropdownOpen)}
-                className="flex items-center gap-2.5 p-1.5 pl-2.5 rounded-full bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 shadow-xs hover:border-slate-300 dark:hover:border-slate-600 transition-all cursor-pointer"
+                className="flex items-center gap-2.5 p-1.5 pl-2.5 rounded-full bg-[var(--color-surface)] border border-[var(--color-border)] shadow-xs transition-all cursor-pointer"
               >
-                <span className="text-xs font-bold text-slate-800 dark:text-slate-100 hidden sm:inline">
+                <span className="text-xs font-bold text-[var(--color-text-primary)] hidden sm:inline">
                   {session?.user?.name ?? "Demo User"}
                 </span>
-                <div className="w-8 h-8 rounded-full bg-gradient-to-tr from-emerald-500 to-cyan-500 flex items-center justify-center text-white text-xs font-bold shadow-xs">
+                {userPlan === "pro" && <ProBadge size="sm" variant="gold" showSparkles={false} />}
+                <div className="w-8 h-8 rounded-full bg-[var(--color-primary)] text-[var(--color-on-primary)] flex items-center justify-center text-xs font-bold shadow-xs">
                   {session?.user?.name?.[0]?.toUpperCase() ?? "U"}
                 </div>
               </button>
@@ -133,18 +207,21 @@ export function AppShellNavigation({ children }: { children: React.ReactNode }) 
                   className="fixed inset-0 z-40"
                   onClick={() => setDropdownOpen(false)}
                 />
-                <div className="absolute right-0 mt-2 w-64 rounded-2xl bg-white border border-slate-200 shadow-xl p-2 z-50 text-xs font-semibold animate-in fade-in zoom-in-95">
-                  <div className="px-3 py-2 border-b border-slate-100">
-                    <p className="text-slate-400 text-[10px] uppercase font-bold">Active User Persona</p>
-                    <p className="text-slate-800 truncate font-bold">
-                      {typeof window !== "undefined" && localStorage.getItem("ledger_user_email")
-                        ? localStorage.getItem("ledger_user_email")
-                        : "demo@ledger.com"}
-                    </p>
+                <div className="absolute right-0 mt-2 w-64 rounded-2xl bg-[var(--color-surface)] border border-[var(--color-border)] shadow-xl p-2 z-50 text-xs font-semibold animate-in fade-in zoom-in-95">
+                  <div className="px-3 py-2 border-b border-[var(--color-border)] flex items-center justify-between">
+                    <div>
+                      <p className="text-[var(--color-text-muted)] text-[10px] uppercase font-bold">Active User Persona</p>
+                      <p className="text-[var(--color-text-primary)] truncate font-bold">
+                        {typeof window !== "undefined" && localStorage.getItem("ledger_user_email")
+                          ? localStorage.getItem("ledger_user_email")
+                          : "demo@ledger.com"}
+                      </p>
+                    </div>
+                    <ProBadge size="sm" variant={userPlan === "pro" ? "glowing" : "outline"} onClick={() => { setDropdownOpen(false); setSubscriptionModalOpen(true); }} />
                   </div>
 
-                  <div className="py-1.5 border-b border-slate-100 space-y-1">
-                    <p className="px-3 text-[10px] uppercase font-bold text-slate-400">Switch Persona (Testing)</p>
+                  <div className="py-1.5 border-b border-[var(--color-border)] space-y-1">
+                    <p className="px-3 text-[10px] uppercase font-bold text-[var(--color-text-muted)]">Switch Persona (Testing)</p>
                     
                     <button
                       type="button"
@@ -153,13 +230,13 @@ export function AppShellNavigation({ children }: { children: React.ReactNode }) 
                         setDropdownOpen(false);
                         window.location.href = "/admin";
                       }}
-                      className="w-full px-3 py-1.5 rounded-xl text-left hover:bg-emerald-50 text-slate-700 flex items-center justify-between cursor-pointer"
+                      className="w-full px-3 py-1.5 rounded-xl text-left hover:bg-[var(--color-surface-2)] text-[var(--color-text-primary)] flex items-center justify-between cursor-pointer"
                     >
                       <div className="flex items-center gap-2">
                         <span>👑</span>
                         <div>
-                          <p className="font-bold text-slate-900">Admin User (Backoffice)</p>
-                          <p className="text-[10px] text-slate-400">admin@ledger.com • Admin Portal</p>
+                          <p className="font-bold text-[var(--color-text-primary)]">Admin User (Backoffice)</p>
+                          <p className="text-[10px] text-[var(--color-text-secondary)]">admin@ledger.com • Admin Portal</p>
                         </div>
                       </div>
                     </button>
@@ -171,13 +248,13 @@ export function AppShellNavigation({ children }: { children: React.ReactNode }) 
                         setDropdownOpen(false);
                         window.location.href = "/dashboard";
                       }}
-                      className="w-full px-3 py-1.5 rounded-xl text-left hover:bg-emerald-50 text-slate-700 flex items-center justify-between cursor-pointer"
+                      className="w-full px-3 py-1.5 rounded-xl text-left hover:bg-[var(--color-surface-2)] text-[var(--color-text-primary)] flex items-center justify-between cursor-pointer"
                     >
                       <div className="flex items-center gap-2">
                         <span>👤</span>
                         <div>
-                          <p className="font-bold text-slate-900">Normal User 1 (Alex)</p>
-                          <p className="text-[10px] text-slate-400">alex@ledger.com • EUR</p>
+                          <p className="font-bold text-[var(--color-text-primary)]">Normal User 1 (Alex)</p>
+                          <p className="text-[10px] text-[var(--color-text-secondary)]">alex@ledger.com • EUR</p>
                         </div>
                       </div>
                     </button>
@@ -189,13 +266,13 @@ export function AppShellNavigation({ children }: { children: React.ReactNode }) 
                         setDropdownOpen(false);
                         window.location.href = "/dashboard";
                       }}
-                      className="w-full px-3 py-1.5 rounded-xl text-left hover:bg-emerald-50 text-slate-700 flex items-center justify-between cursor-pointer"
+                      className="w-full px-3 py-1.5 rounded-xl text-left hover:bg-[var(--color-surface-2)] text-[var(--color-text-primary)] flex items-center justify-between cursor-pointer"
                     >
                       <div className="flex items-center gap-2">
                         <span>👤</span>
                         <div>
-                          <p className="font-bold text-slate-900">Normal User 2 (Demo/Sarah)</p>
-                          <p className="text-[10px] text-slate-400">demo@ledger.com • GBP</p>
+                          <p className="font-bold text-[var(--color-text-primary)]">Normal User 2 (Demo/Sarah)</p>
+                          <p className="text-[10px] text-[var(--color-text-secondary)]">demo@ledger.com • GBP</p>
                         </div>
                       </div>
                     </button>
@@ -204,16 +281,16 @@ export function AppShellNavigation({ children }: { children: React.ReactNode }) 
                   <Link
                     href="/settings"
                     onClick={() => setDropdownOpen(false)}
-                    className="flex items-center gap-2 px-3 py-2 rounded-xl text-slate-700 hover:bg-slate-50 transition-colors"
+                    className="flex items-center gap-2 px-3 py-2 rounded-xl text-[var(--color-text-primary)] hover:bg-[var(--color-surface-2)] transition-colors"
                   >
-                    <Settings className="w-4 h-4 text-slate-500" />
+                    <Settings className="w-4 h-4 text-[var(--color-text-secondary)]" />
                     <span>Settings & Preferences</span>
                   </Link>
 
                   <button
                     type="button"
                     onClick={handleSignOut}
-                    className="w-full flex items-center gap-2 px-3 py-2 rounded-xl text-rose-600 hover:bg-rose-50 transition-colors text-left"
+                    className="w-full flex items-center gap-2 px-3 py-2 rounded-xl text-[var(--color-error)] hover:bg-[var(--color-surface-2)] transition-colors text-left cursor-pointer"
                   >
                     <LogOut className="w-4 h-4" />
                     <span>Sign Out</span>
@@ -240,6 +317,35 @@ export function AppShellNavigation({ children }: { children: React.ReactNode }) 
           </motion.div>
         </AnimatePresence>
       </main>
+
+      {/* Floating Action Button (FAB) */}
+      {!isAdmin && (
+        <motion.button
+          whileHover={{ scale: 1.1 }}
+          whileTap={{ scale: 0.9 }}
+          type="button"
+          onClick={() => setQuickLogOpen(true)}
+          className="fixed bottom-6 right-6 z-40 p-4 rounded-full bg-[var(--color-primary)] hover:bg-[var(--color-primary-hover)] text-[var(--color-on-primary)] shadow-xl border border-[var(--color-border)] flex items-center gap-2 font-bold text-xs cursor-pointer group"
+        >
+          <Plus className="w-5 h-5 group-hover:rotate-90 transition-transform duration-300" />
+          <span className="hidden sm:inline font-extrabold pr-1">Log Transaction</span>
+        </motion.button>
+      )}
+
+      {/* Quick Log Modal Instance */}
+      <QuickLogModal
+        open={quickLogOpen}
+        onOpenChange={setQuickLogOpen}
+        onSuccess={() => {}}
+      />
+
+      {/* Subscription Modal Instance */}
+      <SubscriptionModal
+        open={subscriptionModalOpen}
+        onOpenChange={setSubscriptionModalOpen}
+        currentPlan={userPlan}
+        onPlanUpdated={(newPlan) => setUserPlan(newPlan)}
+      />
     </div>
   );
 }

@@ -14,26 +14,40 @@ const defaultPgliteDir = path.resolve(__dirname, "../.pglite-data");
 
 const DATABASE_URL = process.env["DATABASE_URL"];
 
-let dbInstance: any;
+const globalForDb = globalThis as unknown as {
+  db: any;
+  pglite: any;
+};
 
-if (DATABASE_URL && (DATABASE_URL.startsWith("postgres://") || DATABASE_URL.startsWith("postgresql://")) && !DATABASE_URL.includes("localhost:5432")) {
-  const pool = new Pool({
-    connectionString: DATABASE_URL,
-    max: 20,
-    idleTimeoutMillis: 30_000,
-    connectionTimeoutMillis: 5_000,
-  });
-  dbInstance = drizzleNode(pool, { schema });
-} else {
-  // Use shared embedded PGlite directory for local development and testing
-  const pgliteDataDir = process.env["PGLITE_DATA_DIR"] || defaultPgliteDir;
-  const pglite = new PGlite(pgliteDataDir);
-  dbInstance = drizzlePGlite(pglite, { schema });
+if (!globalForDb.db) {
+  if (DATABASE_URL && (DATABASE_URL.startsWith("postgres://") || DATABASE_URL.startsWith("postgresql://"))) {
+    // Real PostgreSQL — used for both local development with a local DB and production
+    const isLocalOrDocker =
+      DATABASE_URL.includes("localhost") ||
+      DATABASE_URL.includes("127.0.0.1") ||
+      DATABASE_URL.includes("@db:") ||
+      DATABASE_URL.includes("@postgres:") ||
+      DATABASE_URL.includes("sslmode=disable");
+    const pool = new Pool({
+      connectionString: DATABASE_URL,
+      max: 20,
+      idleTimeoutMillis: 30_000,
+      connectionTimeoutMillis: 5_000,
+      ssl: isLocalOrDocker ? false : { rejectUnauthorized: false },
+    });
+    globalForDb.db = drizzleNode(pool, { schema });
+  } else {
+    // PGlite fallback — zero-config embedded DB for CI / quick local dev without Postgres
+    const pgliteDataDir = process.env["PGLITE_DATA_DIR"] || defaultPgliteDir;
+    globalForDb.pglite = new PGlite(pgliteDataDir);
+    globalForDb.db = drizzlePGlite(globalForDb.pglite, { schema });
+  }
 }
 
-export const db = dbInstance;
+export const db = globalForDb.db;
 export type DB = typeof db;
 
 // Re-export schema and drizzle operators for convenience
 export * from "./schema/index.js";
+export { seed } from "./seed.js";
 export { eq, and, or, gte, lte, desc, isNull, isNotNull, sql, inArray } from "drizzle-orm";

@@ -25,40 +25,62 @@ export async function categoriesRoutes(app: FastifyInstance) {
   app.get("/", async (req) => {
     const authReq = req as AuthenticatedRequest;
 
-    const userDbCategories = await db
+    // 1. Fetch all categories for this specific user (active & archived)
+    const userCategories = await db
       .select()
       .from(categories)
-      .where(
-        and(
-          or(eq(categories.userId, authReq.user.id), isNull(categories.userId)),
-          eq(categories.isArchived, false)
-        )
-      )
+      .where(eq(categories.userId, authReq.user.id));
+
+    const activeUserCategories = userCategories.filter((c: any) => !c.isArchived);
+    const archivedUserCategories = userCategories.filter((c: any) => c.isArchived);
+
+    // Sets for suppressed/archived defaults
+    const archivedIds = new Set(archivedUserCategories.map((c: any) => c.id));
+    const archivedNames = new Set(archivedUserCategories.map((c: any) => `${c.kind}:${c.name.toLowerCase()}`));
+
+    // 2. Fetch system default categories from DB (userId IS NULL)
+    const systemDefaultsInDb = await db
+      .select()
+      .from(categories)
+      .where(and(isNull(categories.userId), eq(categories.isArchived, false)))
       .orderBy(categories.sortOrder);
 
-    // Group user categories vs system defaults
-    const userOwned = userDbCategories.filter((c) => c.userId === authReq.user.id);
-    const systemDefaultsInDb = userDbCategories.filter((c) => c.userId === null);
+    const resultCategoriesMap = new Map<string, any>();
 
-    // Include static defaults if missing from DB
-    const existingIds = new Set(userDbCategories.map((c) => c.id));
-    const missingStaticDefaults = STATIC_DEFAULT_CATEGORIES.filter((sc) => !existingIds.has(sc.id));
-
-    const combinedList = [...userOwned, ...systemDefaultsInDb, ...missingStaticDefaults].map((c: any) => ({
-      ...c,
-      isSystemDefault: c.userId === null || c.isSystemDefault === true,
-      isEditable: true, // Every user can edit their category names and subcategories!
-    }));
-
-    // Deduplicate by ID
-    const uniqueMap = new Map<string, any>();
-    for (const item of combinedList) {
-      if (!uniqueMap.has(item.id)) {
-        uniqueMap.set(item.id, item);
+    // Add system defaults from DB if not suppressed by user
+    for (const sysCat of systemDefaultsInDb) {
+      const nameKey = `${sysCat.kind}:${sysCat.name.toLowerCase()}`;
+      if (!archivedIds.has(sysCat.id) && !archivedNames.has(nameKey)) {
+        resultCategoriesMap.set(sysCat.id, {
+          ...sysCat,
+          isSystemDefault: true,
+          isEditable: true,
+        });
       }
     }
 
-    return { data: Array.from(uniqueMap.values()) };
+    // Add static fallback defaults if missing from DB and not suppressed
+    for (const sc of STATIC_DEFAULT_CATEGORIES) {
+      const nameKey = `${sc.kind}:${sc.name.toLowerCase()}`;
+      if (!resultCategoriesMap.has(sc.id) && !archivedIds.has(sc.id) && !archivedNames.has(nameKey)) {
+        resultCategoriesMap.set(sc.id, {
+          ...sc,
+          isSystemDefault: true,
+          isEditable: true,
+        });
+      }
+    }
+
+    // User-owned customized categories override defaults
+    for (const uCat of activeUserCategories) {
+      resultCategoriesMap.set(uCat.id, {
+        ...uCat,
+        isSystemDefault: false,
+        isEditable: true,
+      });
+    }
+
+    return { data: Array.from(resultCategoriesMap.values()) };
   });
 
   // POST /v1/categories — Create custom category or subcategory

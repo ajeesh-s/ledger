@@ -1,23 +1,139 @@
-// packages/db/src/seed.ts — Monorepo Database Seed Script for Multi-User Testing
-
-import { db, users, ledgerAccounts, categories, budgetPeriods, budgetAllocations, transactions, debts, userSubscriptions, eq, sql } from "./index.js";
+import { db, users, accounts as authAccounts, ledgerAccounts, categories, budgetPeriods, budgetAllocations, transactions, debts, userSubscriptions, eq, and, sql } from "./index.js";
 import { randomUUID } from "crypto";
 
 export async function seed() {
   console.log("🌱 Starting Monorepo Multi-User Database Seeding...");
 
   // Ensure table existence for PGlite embedded db
+  const safeExec = async (statement: any) => {
+    try {
+      await db.execute(statement);
+    } catch (e) {
+      // Ignore if table/column already exists
+    }
+  };
+
+  await safeExec(sql`
+    CREATE TABLE IF NOT EXISTS users (
+      id text PRIMARY KEY,
+      email text NOT NULL UNIQUE,
+      name text NOT NULL,
+      email_verified boolean NOT NULL DEFAULT false,
+      avatar_url text,
+      role text NOT NULL DEFAULT 'user',
+      locale text NOT NULL DEFAULT 'en-GB',
+      base_currency text NOT NULL DEFAULT 'GBP',
+      payday_anchor_day integer NOT NULL DEFAULT 1,
+      baseline_income_minor bigint,
+      is_suspended boolean NOT NULL DEFAULT false,
+      created_at timestamptz NOT NULL DEFAULT now(),
+      updated_at timestamptz NOT NULL DEFAULT now()
+    );
+  `);
+
+  await db.execute(sql`
+    ALTER TABLE users ADD COLUMN IF NOT EXISTS image text;
+  `);
+
+  await db.execute(sql`
+    CREATE TABLE IF NOT EXISTS ledger_accounts (
+      id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+      user_id text NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+      name text NOT NULL,
+      currency text NOT NULL DEFAULT 'GBP',
+      sort_order integer NOT NULL DEFAULT 0,
+      is_archived boolean NOT NULL DEFAULT false,
+      created_at timestamptz NOT NULL DEFAULT now(),
+      updated_at timestamptz NOT NULL DEFAULT now()
+    );
+  `);
+
+  await db.execute(sql`
+    CREATE TABLE IF NOT EXISTS categories (
+      id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+      user_id text REFERENCES users(id) ON DELETE CASCADE,
+      parent_id uuid,
+      kind text NOT NULL DEFAULT 'expense',
+      name text NOT NULL,
+      icon_key text NOT NULL DEFAULT 'tag',
+      colour text NOT NULL DEFAULT '#6b7280',
+      image_key text,
+      sort_order integer NOT NULL DEFAULT 0,
+      is_archived boolean NOT NULL DEFAULT false,
+      created_at timestamptz NOT NULL DEFAULT now(),
+      updated_at timestamptz NOT NULL DEFAULT now()
+    );
+  `);
+
+  await db.execute(sql`
+    ALTER TABLE categories ADD COLUMN IF NOT EXISTS image_key text;
+  `);
+
+  await db.execute(sql`
+    CREATE TABLE IF NOT EXISTS budget_periods (
+      id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+      user_id text NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+      start_date date NOT NULL,
+      end_date date NOT NULL,
+      income_actual_minor bigint,
+      created_at timestamptz NOT NULL DEFAULT now()
+    );
+  `);
+
+  await db.execute(sql`
+    CREATE TABLE IF NOT EXISTS budget_allocations (
+      id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+      period_id uuid NOT NULL REFERENCES budget_periods(id) ON DELETE CASCADE,
+      category_id uuid NOT NULL REFERENCES categories(id) ON DELETE CASCADE,
+      amount_minor bigint NOT NULL DEFAULT 0,
+      rollover boolean NOT NULL DEFAULT false
+    );
+  `);
+
+  await db.execute(sql`
+    CREATE TABLE IF NOT EXISTS transactions (
+      id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+      client_id uuid NOT NULL DEFAULT gen_random_uuid(),
+      user_id text NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+      account_id uuid NOT NULL REFERENCES ledger_accounts(id) ON DELETE CASCADE,
+      category_id uuid REFERENCES categories(id) ON DELETE SET NULL,
+      amount_minor bigint NOT NULL,
+      currency text NOT NULL DEFAULT 'GBP',
+      occurred_on date NOT NULL DEFAULT CURRENT_DATE,
+      note text,
+      created_at timestamptz NOT NULL DEFAULT now(),
+      updated_at timestamptz NOT NULL DEFAULT now()
+    );
+  `);
+
+  await db.execute(sql`
+    CREATE TABLE IF NOT EXISTS debts (
+      id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+      user_id text NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+      name text NOT NULL,
+      balance_minor bigint NOT NULL,
+      currency text NOT NULL DEFAULT 'GBP',
+      apr numeric(7, 4) NOT NULL DEFAULT '0.0000',
+      min_payment_minor bigint NOT NULL DEFAULT 0,
+      opened_on date NOT NULL DEFAULT CURRENT_DATE,
+      is_settled boolean NOT NULL DEFAULT false,
+      settled_on date,
+      created_at timestamptz NOT NULL DEFAULT now(),
+      updated_at timestamptz NOT NULL DEFAULT now()
+    );
+  `);
+
   await db.execute(sql`
     CREATE TABLE IF NOT EXISTS user_subscriptions (
       id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
-      user_id uuid NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+      user_id text NOT NULL REFERENCES users(id) ON DELETE CASCADE,
       name text NOT NULL,
       amount_minor bigint NOT NULL,
       currency text NOT NULL DEFAULT 'GBP',
       frequency text NOT NULL DEFAULT 'monthly',
       billing_day integer NOT NULL DEFAULT 1,
-      category_id uuid REFERENCES categories(id) ON DELETE SET NULL,
-      account_id uuid REFERENCES ledger_accounts(id) ON DELETE SET NULL,
+      category_id uuid,
+      account_id uuid,
       status text NOT NULL DEFAULT 'active',
       next_billing_date date,
       auto_log boolean NOT NULL DEFAULT false,
@@ -26,9 +142,83 @@ export async function seed() {
     );
   `);
 
-  // Ensure role column exists in users
+  await db.execute(sql`
+    CREATE TABLE IF NOT EXISTS subscriptions (
+      id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+      user_id text NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+      plan text NOT NULL DEFAULT 'free',
+      status text NOT NULL DEFAULT 'active',
+      stripe_customer_id text,
+      stripe_subscription_id text,
+      stripe_price_id text,
+      stripe_payment_id text,
+      current_period_start timestamptz,
+      current_period_end timestamptz,
+      cancel_at_period_end boolean NOT NULL DEFAULT false,
+      created_at timestamptz NOT NULL DEFAULT now(),
+      updated_at timestamptz NOT NULL DEFAULT now()
+    );
+  `);
+
+  await db.execute(sql`
+    CREATE TABLE IF NOT EXISTS user_modules (
+      user_id text NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+      module_key text NOT NULL,
+      is_enabled boolean NOT NULL DEFAULT true,
+      updated_at timestamptz NOT NULL DEFAULT now(),
+      PRIMARY KEY (user_id, module_key)
+    );
+  `);
+
   await db.execute(sql`
     ALTER TABLE users ADD COLUMN IF NOT EXISTS role text NOT NULL DEFAULT 'user';
+  `);
+
+  await db.execute(sql`
+    ALTER TABLE users ADD COLUMN IF NOT EXISTS image text;
+  `);
+
+  await db.execute(sql`
+    CREATE TABLE IF NOT EXISTS sessions (
+      id text PRIMARY KEY,
+      user_id text NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+      token text NOT NULL UNIQUE,
+      expires_at timestamptz NOT NULL,
+      ip_address text,
+      user_agent text,
+      created_at timestamptz NOT NULL DEFAULT now(),
+      updated_at timestamptz NOT NULL DEFAULT now()
+    );
+  `);
+
+  await db.execute(sql`
+    CREATE TABLE IF NOT EXISTS auth_accounts (
+      id text PRIMARY KEY,
+      user_id text NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+      account_id text NOT NULL,
+      provider_id text NOT NULL,
+      access_token text,
+      refresh_token text,
+      id_token text,
+      access_token_expires_at timestamptz,
+      refresh_token_expires_at timestamptz,
+      scope text,
+      expires_at timestamptz,
+      password text,
+      created_at timestamptz NOT NULL DEFAULT now(),
+      updated_at timestamptz NOT NULL DEFAULT now()
+    );
+  `);
+
+  await db.execute(sql`
+    CREATE TABLE IF NOT EXISTS verifications (
+      id text PRIMARY KEY,
+      identifier text NOT NULL,
+      value text NOT NULL,
+      expires_at timestamptz NOT NULL,
+      created_at timestamptz NOT NULL DEFAULT now(),
+      updated_at timestamptz NOT NULL DEFAULT now()
+    );
   `);
 
   // ==========================================
@@ -37,14 +227,18 @@ export async function seed() {
   let [adminUser] = await db.select().from(users).where(eq(users.email, "admin@ledger.com"));
   if (!adminUser) {
     [adminUser] = await db.insert(users).values({
+      id: randomUUID(),
       email: "admin@ledger.com",
       name: "System Administrator",
       baseCurrency: "USD",
       paydayAnchorDay: 1,
       baselineIncomeMinor: 650000n, // $6,500.00
-      role: "admin",
+      role: "super_admin",
     }).returning();
     console.log("✓ Created Admin User: admin@ledger.com");
+  } else if (adminUser.role !== "super_admin") {
+    await db.update(users).set({ role: "super_admin" }).where(eq(users.id, adminUser.id));
+    adminUser.role = "super_admin" as any;
   }
 
   // ==========================================
@@ -53,6 +247,7 @@ export async function seed() {
   let [alexUser] = await db.select().from(users).where(eq(users.email, "alex@ledger.com"));
   if (!alexUser) {
     [alexUser] = await db.insert(users).values({
+      id: randomUUID(),
       email: "alex@ledger.com",
       name: "Alex Johnson (Tech Lead)",
       baseCurrency: "EUR",
@@ -69,15 +264,36 @@ export async function seed() {
   let [demoUser] = await db.select().from(users).where(eq(users.email, "demo@ledger.com"));
   if (!demoUser) {
     [demoUser] = await db.insert(users).values({
+      id: randomUUID(),
       email: "demo@ledger.com",
       name: "Demo User (Sarah)",
       baseCurrency: "GBP",
       paydayAnchorDay: 1,
-      baselineIncomeMinor: 350000n, // £3,500.00
-      role: "user",
     }).returning();
     console.log("✓ Created Normal User 2: demo@ledger.com");
   }
+
+  // Ensure password credentials exist for seeded users (password123)
+  const defaultPasswordHash = "f21a761f09c7075eb976679dc97979e1:4e028091e46dd28e92b2bc1b9e8d0c76c8a6720834fe2bb8fc775bde84adcc736566c8a3c30509c49bd578e5b3ec5830350f246bfa795f67c7d82df73c8729c5";
+  const ensurePasswordAccount = async (user: any) => {
+    const existing = await db
+      .select()
+      .from(authAccounts)
+      .where(and(eq(authAccounts.userId, user.id), eq(authAccounts.providerId, "credential")));
+    if (existing.length === 0) {
+      await db.insert(authAccounts).values({
+        id: randomUUID(),
+        userId: user.id,
+        accountId: user.id,
+        providerId: "credential",
+        password: defaultPasswordHash,
+      });
+    }
+  };
+
+  if (adminUser) await ensurePasswordAccount(adminUser);
+  if (alexUser) await ensurePasswordAccount(alexUser);
+  if (demoUser) await ensurePasswordAccount(demoUser);
 
   // Seed Data Generator Helper
   const seedUserData = async (
@@ -269,8 +485,12 @@ export async function seed() {
 
 // Auto-run if executed directly via CLI
 if (process.argv[1]?.endsWith("seed.js") || process.argv[1]?.endsWith("seed.ts")) {
-  seed().catch((err) => {
-    console.error("❌ Seeding failed:", err);
-    process.exit(1);
-  });
+  seed()
+    .then(() => {
+      process.exit(0);
+    })
+    .catch((err) => {
+      console.error("❌ Seeding failed:", err);
+      process.exit(1);
+    });
 }

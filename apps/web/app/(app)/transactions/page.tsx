@@ -5,6 +5,7 @@ import { fetchApi } from "@/lib/api";
 import { format, fromMinorUnits, toMinorUnits } from "@ledger/core";
 import { toast } from "@/lib/toast";
 import { CategoryAvatar } from "@/components/CategoryAvatar";
+import { CategorySelect } from "@/components/CategorySelect";
 import { AmountInput } from "@/components/AmountInput";
 import { Card, CardHeader, CardTitle, CardDescription, CardContent } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
@@ -592,6 +593,73 @@ export default function TransactionsPage() {
         </div>
       </div>
 
+      {/* Primary Income / Expense Workspace Tabs */}
+      <div className="flex items-center gap-1.5 p-1.5 bg-slate-100 dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl w-full sm:w-auto self-start shadow-xs">
+        <button
+          type="button"
+          onClick={() => {
+            setFilterKind("all");
+            setFilterCategory("all");
+            setPage(1);
+          }}
+          className={`flex-1 sm:flex-initial px-4 py-2 rounded-xl text-xs font-extrabold transition-all flex items-center justify-center gap-2 cursor-pointer ${
+            filterKind === "all"
+              ? "bg-white dark:bg-slate-800 text-teal-800 dark:text-teal-300 shadow-sm border border-slate-200/80 dark:border-slate-700"
+              : "text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white hover:bg-slate-200/50 dark:hover:bg-slate-800/50"
+          }`}
+        >
+          <Receipt className="w-4 h-4 text-teal-600 dark:text-teal-400" />
+          <span>All Transactions</span>
+          <span className="text-[10px] font-black px-1.5 py-0.5 rounded-full bg-slate-200 dark:bg-slate-700 text-slate-700 dark:text-slate-300">
+            {stats.totalCount}
+          </span>
+        </button>
+
+        <button
+          type="button"
+          onClick={() => {
+            setFilterKind("expense");
+            if (filterCategory !== "all" && categoryMap.get(filterCategory)?.kind === "income") {
+              setFilterCategory("all");
+            }
+            setPage(1);
+          }}
+          className={`flex-1 sm:flex-initial px-4 py-2 rounded-xl text-xs font-extrabold transition-all flex items-center justify-center gap-2 cursor-pointer ${
+            filterKind === "expense"
+              ? "bg-rose-500 text-white shadow-md shadow-rose-500/20"
+              : "text-slate-600 dark:text-slate-400 hover:text-rose-600 dark:hover:text-rose-400 hover:bg-rose-50 dark:hover:bg-rose-950/30"
+          }`}
+        >
+          <ArrowUpRight className="w-4 h-4 text-rose-200" />
+          <span>Expenses (−)</span>
+          <span className={`text-[10px] font-black px-1.5 py-0.5 rounded-full ${filterKind === "expense" ? "bg-rose-600 text-white" : "bg-rose-100 dark:bg-rose-950 text-rose-700 dark:text-rose-300"}`}>
+            {stats.expenseCount}
+          </span>
+        </button>
+
+        <button
+          type="button"
+          onClick={() => {
+            setFilterKind("income");
+            if (filterCategory !== "all" && categoryMap.get(filterCategory)?.kind === "expense") {
+              setFilterCategory("all");
+            }
+            setPage(1);
+          }}
+          className={`flex-1 sm:flex-initial px-4 py-2 rounded-xl text-xs font-extrabold transition-all flex items-center justify-center gap-2 cursor-pointer ${
+            filterKind === "income"
+              ? "bg-emerald-600 text-white shadow-md shadow-emerald-600/20"
+              : "text-slate-600 dark:text-slate-400 hover:text-emerald-600 dark:hover:text-emerald-400 hover:bg-emerald-50 dark:hover:bg-emerald-950/30"
+          }`}
+        >
+          <ArrowDownLeft className="w-4 h-4 text-emerald-200" />
+          <span>Income (+)</span>
+          <span className={`text-[10px] font-black px-1.5 py-0.5 rounded-full ${filterKind === "income" ? "bg-emerald-700 text-white" : "bg-emerald-100 dark:bg-emerald-950 text-emerald-700 dark:text-emerald-300"}`}>
+            {stats.incomeCount}
+          </span>
+        </button>
+      </div>
+
       {/* Executive Overview & Total Amount KPI Cards */}
       <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-4">
         {/* Card 1: Total Net Transaction Amount */}
@@ -732,31 +800,16 @@ export default function TransactionsPage() {
           </div>
 
           <div className="sm:col-span-3">
-            <Select value={filterCategory} onValueChange={(val) => { setFilterCategory(val); setPage(1); }}>
-              <SelectTrigger>
-                <SelectValue placeholder="All Categories" />
-              </SelectTrigger>
-              <SelectContent>
-                <SelectItem value="all">All Categories</SelectItem>
-                {categories.map((c) => {
-                  const alloc = budgetAllocationsMap[c.id];
-                  const spent = categorySpentMap[c.id] || 0n;
-                  let statusText = "";
-                  if (alloc !== undefined && alloc > 0n) {
-                    const rem = alloc - spent;
-                    statusText = rem >= 0n ? `(Bal: ${format(fromMinorUnits(rem, userCurrency))})` : `(OVER! -${format(fromMinorUnits(-rem, userCurrency))})`;
-                  }
-                  return (
-                    <SelectItem key={c.id} value={c.id}>
-                      <span className="flex items-center justify-between w-full gap-2">
-                        <span>{c.name}</span>
-                        {statusText && <span className="text-[10px] text-slate-400 font-normal">{statusText}</span>}
-                      </span>
-                    </SelectItem>
-                  );
-                })}
-              </SelectContent>
-            </Select>
+            <CategorySelect
+              categories={categories}
+              value={filterCategory === "all" ? undefined : filterCategory}
+              onChange={(val) => {
+                setFilterCategory(val || "all");
+                setPage(1);
+              }}
+              kindFilter={filterKind as any}
+              placeholder="All Categories & Subcategories"
+            />
           </div>
         </form>
 
@@ -939,21 +992,13 @@ export default function TransactionsPage() {
               />
             </div>
             <div className="sm:col-span-3">
-              <Select value={quickCategoryId} onValueChange={setQuickCategoryId}>
-                <SelectTrigger className="h-9 text-xs">
-                  <SelectValue placeholder={`Select ${quickKind === "expense" ? "Expense" : "Income"} Category`} />
-                </SelectTrigger>
-                <SelectContent>
-                  {quickCategoryOptions.map((o) => (
-                    <SelectItem key={o.value} value={o.value}>
-                      <div className="flex items-center gap-2">
-                        {o.cat && <CategoryAvatar iconKey={o.cat.iconKey} colour={o.cat.colour} size={18} radius="xs" />}
-                        <span>{o.label}</span>
-                      </div>
-                    </SelectItem>
-                  ))}
-                </SelectContent>
-              </Select>
+              <CategorySelect
+                categories={categories}
+                value={quickCategoryId}
+                onChange={setQuickCategoryId}
+                kindFilter={quickKind}
+                placeholder={`Select ${quickKind === "expense" ? "Expense" : "Income"} Category`}
+              />
             </div>
             <div className="sm:col-span-2">
               <Select value={quickAccountId || accounts[0]?.id || ""} onValueChange={setQuickAccountId}>

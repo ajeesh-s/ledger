@@ -1,0 +1,42 @@
+# Dockerfile.api — Fastify Production API for Calm Coins Monorepo
+FROM node:22-alpine AS base
+ENV PNPM_HOME="/pnpm"
+ENV PATH="$PNPM_HOME:$PATH"
+RUN corepack enable && corepack prepare pnpm@9.15.9 --activate
+
+# Stage 1: Build workspace
+FROM base AS builder
+WORKDIR /app
+
+# Copy root monorepo manifests
+COPY package.json pnpm-lock.yaml pnpm-workspace.yaml turbo.json tsconfig.base.json ./
+
+# Copy all packages and apps
+COPY packages/ ./packages/
+COPY apps/api/ ./apps/api/
+
+# Install dependencies with frozen lockfile
+RUN pnpm install --frozen-lockfile
+
+# Build workspace TypeScript packages & API app
+RUN pnpm --filter @ledger/api build
+
+# Stage 2: Production runner
+FROM base AS runner
+WORKDIR /app
+ENV NODE_ENV=production
+
+# Copy root workspace manifests
+COPY package.json pnpm-lock.yaml pnpm-workspace.yaml ./
+COPY packages/ ./packages/
+COPY apps/api/ ./apps/api/
+
+# Install production dependencies
+RUN pnpm install --prod --frozen-lockfile
+
+# Copy compiled dist output from builder
+COPY --from=builder /app/apps/api/dist ./apps/api/dist
+
+EXPOSE 4000
+
+CMD ["node", "apps/api/dist/server.js"]

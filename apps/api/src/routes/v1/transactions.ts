@@ -64,7 +64,7 @@ export async function transactionsRoutes(app: FastifyInstance) {
       .offset(query.offset);
 
     const countResult = await db
-      .select({ count: sql<number>`count(*)::int` })
+      .select({ count: sql<number>`count(*)` })
       .from(transactions)
       .where(and(...conditions));
 

@@ -1,24 +1,25 @@
 import "./globals.css";
 import type { Metadata } from "next";
-import { Geist, Geist_Mono } from "next/font/google";
+import { Plus_Jakarta_Sans } from "next/font/google";
 
-const geistSans = Geist({
-  variable: "--font-geist-sans",
+const plusJakartaSans = Plus_Jakarta_Sans({
+  variable: "--font-sans",
   subsets: ["latin"],
-});
-
-const geistMono = Geist_Mono({
-  variable: "--font-geist-mono",
-  subsets: ["latin"],
+  weight: ["500", "600", "700"],
 });
 
 export const metadata: Metadata = {
   title: {
-    template: "%s | Ledger",
-    default: "Ledger — Personal Finance",
+    template: "%s | Calm Coins",
+    default: "Calm Coins — Personal Finance & Payday Budgeting",
   },
   description:
-    "Ledger helps you track spending, plan budgets around your payday, and get out of debt — without connecting to your bank.",
+    "Calm Coins helps you track spending, plan budgets around your payday, and manage your wealth calm and stress-free — without connecting to your bank.",
+  icons: {
+    icon: "/favicon.svg",
+    shortcut: "/favicon-32.png",
+    apple: "/apple-touch-icon-180.png",
+  },
   metadataBase: new URL(
     process.env["NEXT_PUBLIC_APP_URL"] ?? "http://localhost:3000"
   ),
@@ -30,8 +31,8 @@ export default function RootLayout({
   children: React.ReactNode;
 }) {
   return (
-    <html lang="en" className="h-full">
-      <body className={`${geistSans.variable} ${geistMono.variable} antialiased min-h-full flex flex-col selection:bg-emerald-500 selection:text-white`}>
+    <html lang="en" className="h-full" suppressHydrationWarning>
+      <body suppressHydrationWarning className={`${plusJakartaSans.variable} font-sans antialiased min-h-full flex flex-col`}>
         {children}
       </body>
     </html>

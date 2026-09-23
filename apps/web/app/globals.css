@@ -1,159 +1,131 @@
 @import "tailwindcss";
 
-@layer base {
-  :root {
-    --background: 210 40% 98%;
-    --foreground: 222.2 84% 4.9%;
-    --card: 0 0% 100%;
-    --card-foreground: 222.2 84% 4.9%;
-    --popover: 0 0% 100%;
-    --popover-foreground: 222.2 84% 4.9%;
-    --primary: 160 84% 39%;
-    --primary-foreground: 210 40% 98%;
-    --secondary: 210 40% 96.1%;
-    --secondary-foreground: 222.2 47.4% 11.2%;
-    --muted: 210 40% 96.1%;
-    --muted-foreground: 215.4 16.3% 46.9%;
-    --accent: 160 84% 95%;
-    --accent-foreground: 160 84% 25%;
-    --destructive: 0 84.2% 60.2%;
-    --destructive-foreground: 210 40% 98%;
-    --border: 214.3 31.8% 91.4%;
-    --input: 214.3 31.8% 91.4%;
-    --ring: 160 84% 39%;
-    --radius: 0.75rem;
-  }
+:root, [data-theme="light"] {
+  --color-bg: #FAF7F7;
+  --color-surface: #FFFFFF;
+  --color-surface-2: #F3EEEF;
+  --color-border: #E6DADC;
+  --color-text-primary: #1F1416;
+  --color-text-secondary: #6B5A5D;
+  --color-text-muted: #9A8A8D;
+  --color-primary: #4D1821;
+  --color-primary-hover: #6A2331;
+  --color-on-primary: #FFFFFF;
+  --color-primary-subtle: #F7E3E7;
+  --color-secondary: #C9A24D;
+  --color-secondary-text: #8A6A22;
+  --color-secondary-subtle: #F6ECD2;
+  --color-success: #247A4A;
+  --color-error: #C8323C;
+  --color-warning: #A66700;
+  --color-info: #2F6FDB;
 
-  .dark {
-    --background: 222.2 84% 4.9%;
-    --foreground: 210 40% 98%;
-    --card: 222.2 84% 7%;
-    --card-foreground: 210 40% 98%;
-    --popover: 222.2 84% 7%;
-    --popover-foreground: 210 40% 98%;
-    --primary: 160 84% 39%;
-    --primary-foreground: 210 40% 98%;
-    --secondary: 217.2 32.6% 17.5%;
-    --secondary-foreground: 210 40% 98%;
-    --muted: 217.2 32.6% 17.5%;
-    --muted-foreground: 215 20.2% 65.1%;
-    --accent: 217.2 32.6% 17.5%;
-    --accent-foreground: 210 40% 98%;
-    --destructive: 0 62.8% 30.6%;
-    --destructive-foreground: 210 40% 98%;
-    --border: 217.2 32.6% 17.5%;
-    --input: 217.2 32.6% 17.5%;
-    --ring: 160 84% 39%;
+  /* Full burgundy scale */
+  --burgundy-50: #FCF3F5;
+  --burgundy-100: #F7E3E7;
+  --burgundy-200: #EDC2CC;
+  --burgundy-300: #DB93A3;
+  --burgundy-400: #C4657B;
+  --burgundy-500: #A8425A;
+  --burgundy-600: #8A3044;
+  --burgundy-700: #6A2331;
+  --burgundy-800: #4D1821;
+  --burgundy-900: #2E0E14;
+
+  /* Chart / spending-category colours */
+  --chart-burgundy: #8A3044;
+  --chart-gold: #C9A24D;
+  --chart-sage: #5E9C86;
+  --chart-blue: #4E7BC4;
+  --chart-lavender: #8B72C9;
+  --chart-coral: #E07A5F;
+  --chart-teal: #2A9D9A;
+  --chart-slate: #7A8794;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    --color-bg: #140E0F;
+    --color-surface: #1E1618;
+    --color-surface-2: #2A2023;
+    --color-border: #3A2E31;
+    --color-text-primary: #F6EEF0;
+    --color-text-secondary: #BFAFB3;
+    --color-text-muted: #8A7A7E;
+    --color-primary: #E39AAA;
+    --color-primary-hover: #EDC2CC;
+    --color-on-primary: #2E0E14;
+    --color-primary-subtle: #2E0E14;
+    --color-secondary: #D9B96A;
+    --color-secondary-text: #D9B96A;
+    --color-secondary-subtle: #2A2213;
+    --color-success: #5CC98A;
+    --color-error: #FF7A7F;
+    --color-warning: #F5B63F;
+    --color-info: #7EA8F5;
   }
 }
 
-/* Light Mode Defaults */
+[data-theme="dark"], html.dark {
+  --color-bg: #140E0F;
+  --color-surface: #1E1618;
+  --color-surface-2: #2A2023;
+  --color-border: #3A2E31;
+  --color-text-primary: #F6EEF0;
+  --color-text-secondary: #BFAFB3;
+  --color-text-muted: #8A7A7E;
+  --color-primary: #E39AAA;
+  --color-primary-hover: #EDC2CC;
+  --color-on-primary: #2E0E14;
+  --color-primary-subtle: #2E0E14;
+  --color-secondary: #D9B96A;
+  --color-secondary-text: #D9B96A;
+  --color-secondary-subtle: #2A2213;
+  --color-success: #5CC98A;
+  --color-error: #FF7A7F;
+  --color-warning: #F5B63F;
+  --color-info: #7EA8F5;
+}
+
 body {
-  background-color: #f8fafc;
-  background-image: 
-    radial-gradient(at 0% 0%, rgba(16, 185, 129, 0.08) 0px, transparent 50%),
-    radial-gradient(at 100% 0%, rgba(14, 165, 233, 0.08) 0px, transparent 50%),
-    radial-gradient(at 50% 100%, rgba(99, 102, 241, 0.05) 0px, transparent 50%);
-  background-attachment: fixed;
-  color: #0f172a;
-  font-family: var(--font-sans, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif);
+  background-color: var(--color-bg);
+  color: var(--color-text-primary);
+  font-family: var(--font-sans, "Plus Jakarta Sans", system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif);
   min-height: 100vh;
   -webkit-font-smoothing: antialiased;
-  transition: background-color 0.3s ease, color 0.3s ease;
+  transition: background-color 0.2s ease, color 0.2s ease;
 }
 
-/* Dark Mode Overrides */
-html.dark body {
-  background-color: #090d16;
-  background-image: 
-    radial-gradient(at 0% 0%, rgba(16, 185, 129, 0.12) 0px, transparent 50%),
-    radial-gradient(at 100% 0%, rgba(14, 165, 233, 0.12) 0px, transparent 50%),
-    radial-gradient(at 50% 100%, rgba(99, 102, 241, 0.08) 0px, transparent 50%);
-  color: #f8fafc;
+/* WCAG AA Rule 2: Focus rings use --color-primary at 2px with 2px offset */
+*:focus-visible {
+  outline: 2px solid var(--color-primary) !important;
+  outline-offset: 2px !important;
 }
 
-/* Glassmorphism primitives */
+/* Glassmorphism primitives tuned for Calm Coins */
 .glass-card {
-  background: rgba(255, 255, 255, 0.85);
-  backdrop-filter: blur(16px);
-  -webkit-backdrop-filter: blur(16px);
-  border: 1px solid rgba(226, 232, 240, 0.8);
-  box-shadow: 0 10px 30px -10px rgba(0, 0, 0, 0.04), 0 4px 12px -4px rgba(0, 0, 0, 0.02);
-  transition: background 0.3s ease, border-color 0.3s ease;
-}
-
-html.dark .glass-card {
-  background: rgba(15, 23, 42, 0.85);
-  border-color: rgba(30, 41, 59, 0.8);
-  box-shadow: 0 10px 30px -10px rgba(0, 0, 0, 0.4);
-}
-
-.glass-card-hero {
-  background: linear-gradient(135deg, rgba(6, 95, 70, 0.95) 0%, rgba(15, 118, 110, 0.92) 100%);
-  backdrop-filter: blur(20px);
-  color: #ffffff;
-  box-shadow: 0 20px 40px -15px rgba(5, 150, 105, 0.4);
-  border: 1px solid rgba(255, 255, 255, 0.15);
+  background: var(--color-surface);
+  border: 1px solid var(--color-border);
+  box-shadow: 0 4px 20px -2px rgba(0, 0, 0, 0.05);
+  transition: background 0.2s ease, border-color 0.2s ease;
 }
 
 .glass-nav {
-  background: rgba(255, 255, 255, 0.85);
-  backdrop-filter: blur(20px);
-  -webkit-backdrop-filter: blur(20px);
-  border-bottom: 1px solid rgba(226, 232, 240, 0.8);
-  transition: background 0.3s ease, border-color 0.3s ease;
+  background: var(--color-surface);
+  border-bottom: 1px solid var(--color-border);
+  backdrop-filter: blur(12px);
+  -webkit-backdrop-filter: blur(12px);
 }
 
-html.dark .glass-nav {
-  background: rgba(15, 23, 42, 0.85);
-  border-bottom-color: rgba(30, 41, 59, 0.8);
+/* Form input styling */
+input, select, textarea {
+  background-color: var(--color-surface-2) !important;
+  color: var(--color-text-primary) !important;
+  border-color: var(--color-border) !important;
 }
 
-/* Dark mode generic overrides for cards & popups */
-html.dark .bg-white,
-html.dark .bg-white\/90,
-html.dark .bg-white\/95,
-html.dark .bg-white\/80 {
-  background-color: #0f172a !important;
-  color: #f8fafc;
-}
-
-html.dark .bg-slate-50, html.dark .bg-slate-50\/50, html.dark .bg-slate-50\/80 {
-  background-color: #1e293b !important;
-}
-
-html.dark .bg-slate-100 {
-  background-color: #1e293b !important;
-}
-
-html.dark .text-slate-900 {
-  color: #f8fafc !important;
-}
-
-html.dark .text-slate-800 {
-  color: #f1f5f9 !important;
-}
-
-html.dark .text-slate-700 {
-  color: #e2e8f0 !important;
-}
-
-html.dark .text-slate-600 {
-  color: #cbd5e1 !important;
-}
-
-html.dark .text-slate-500 {
-  color: #94a3b8 !important;
-}
-
-html.dark .border-slate-200, html.dark .border-slate-100 {
-  border-color: #1e293b !important;
-}
-
-html.dark input, html.dark select, html.dark textarea {
-  background-color: #090d16;
-  color: #f8fafc;
-  border-color: #334155;
+input::placeholder, textarea::placeholder {
+  color: var(--color-text-muted) !important;
 }
 
 /* Custom Scrollbars */
@@ -165,12 +137,9 @@ html.dark input, html.dark select, html.dark textarea {
   background: transparent;
 }
 ::-webkit-scrollbar-thumb {
-  background: #cbd5e1;
+  background: var(--color-border);
   border-radius: 999px;
 }
-html.dark ::-webkit-scrollbar-thumb {
-  background: #334155;
-}
 ::-webkit-scrollbar-thumb:hover {
-  background: #94a3b8;
+  background: var(--color-text-muted);
 }

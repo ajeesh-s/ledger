@@ -24,6 +24,7 @@ import {
   PieChart,
   ArrowRight,
   Info,
+  Sparkles,
 } from "lucide-react";
 import { motion, AnimatePresence } from "framer-motion";
 import { useCurrency } from "@/lib/currency-context";
@@ -188,6 +189,34 @@ export default function BudgetPage() {
     return diffDays > 0 ? diffDays : 0;
   }, [period]);
 
+  const handleAutoFillAllocations = () => {
+    setAllocationsMap((prev) => {
+      const nextMap = { ...prev };
+      categories.forEach((cat) => {
+        const spent = spentMap[cat.id] ?? 0;
+        const currentVal = nextMap[cat.id]?.amount ?? 0;
+        const defaultSuggest = spent > 0 ? Math.ceil(spent * 1.1) : 100;
+        nextMap[cat.id] = {
+          amount: currentVal > 0 ? currentVal : defaultSuggest,
+          rollover: nextMap[cat.id]?.rollover ?? false,
+        };
+      });
+      return nextMap;
+    });
+    toast.success("1-Click Auto-Fill Applied", "Populated envelope budgets based on spending.");
+  };
+
+  const handleClearAllAllocations = () => {
+    setAllocationsMap((prev) => {
+      const nextMap: Record<string, { amount: number; rollover: boolean }> = {};
+      categories.forEach((cat) => {
+        nextMap[cat.id] = { amount: 0, rollover: prev[cat.id]?.rollover ?? false };
+      });
+      return nextMap;
+    });
+    toast.info("Allocations reset to zero");
+  };
+
   return (
     <div className="space-y-6">
       {/* Header */}
@@ -201,7 +230,18 @@ export default function BudgetPage() {
           </p>
         </div>
 
-        <div className="flex items-center gap-3">
+        <div className="flex items-center gap-2 flex-wrap">
+          <Button
+            type="button"
+            variant="outline"
+            size="sm"
+            onClick={handleAutoFillAllocations}
+            className="bg-emerald-50 dark:bg-emerald-950/40 text-emerald-700 dark:text-emerald-300 border-emerald-200 dark:border-emerald-800 text-xs font-bold hover:bg-emerald-100 transition-all cursor-pointer"
+          >
+            <Sparkles className="w-3.5 h-3.5 mr-1 text-emerald-600 dark:text-emerald-400" />
+            <span>1-Click Auto-Fill</span>
+          </Button>
+
           <Button
             type="button"
             variant="outline"
