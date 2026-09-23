@@ -32,10 +32,14 @@ ENV NODE_ENV=production
 ENV PORT=3000
 ENV HOSTNAME="0.0.0.0"
 
-# Copy standalone build output and static assets
-COPY --from=builder /app/apps/web/public ./public
+# Copy standalone build output
 COPY --from=builder /app/apps/web/.next/standalone ./
+
+# Copy static assets to both root and monorepo app paths for Next.js static asset server
+COPY --from=builder /app/apps/web/public ./public
+COPY --from=builder /app/apps/web/public ./apps/web/public
 COPY --from=builder /app/apps/web/.next/static ./.next/static
+COPY --from=builder /app/apps/web/.next/static ./apps/web/.next/static
 
 EXPOSE 3000
 
