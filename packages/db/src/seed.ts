@@ -1,4 +1,4 @@
-import { db, users, accounts as authAccounts, ledgerAccounts, categories, budgetPeriods, budgetAllocations, transactions, debts, userSubscriptions, eq, and, sql } from "./index.js";
+import { db, users, accounts as authAccounts, ledgerAccounts, categories, budgetPeriods, budgetAllocations, transactions, debts, userSubscriptions, eq, and, sql } from "./index";
 import { randomUUID } from "crypto";
 
 export async function seed() {

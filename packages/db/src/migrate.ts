@@ -10,7 +10,7 @@ import { PGlite } from "@electric-sql/pglite";
 import pg from "pg";
 import path from "path";
 import { fileURLToPath } from "url";
-import * as schema from "./schema/index.js";
+import * as schema from "./schema/index";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const migrationsFolder = path.resolve(__dirname, "migrations");

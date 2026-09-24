@@ -7,7 +7,7 @@ import { drizzle as drizzlePglite } from "drizzle-orm/pglite";
 import { drizzle as drizzlePg } from "drizzle-orm/node-postgres";
 import pg from "pg";
 import { SYSTEM_CATEGORIES } from "./system-categories.js";
-import { categories, users } from "../schema/index.js";
+import { categories, users } from "../schema/index";
 import { eq, isNull } from "drizzle-orm";
 
 export async function seedSystemCategories(db: any) {

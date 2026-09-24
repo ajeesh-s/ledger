@@ -6,9 +6,9 @@ import Fastify from "fastify";
 import cors from "@fastify/cors";
 import rateLimit from "@fastify/rate-limit";
 import { toNodeHandler } from "better-auth/node";
-import { errorHandler } from "./plugins/error-handler.js";
-import { v1Routes } from "./routes/v1/index.js";
-import { auth } from "./auth.js";
+import { errorHandler } from "./plugins/error-handler";
+import { v1Routes } from "./routes/v1/index";
+import { auth } from "./auth";
 import { seed } from "@ledger/db";
 
 // Ensure BigInt values serialize to JSON strings safely

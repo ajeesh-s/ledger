@@ -5,7 +5,7 @@ import { drizzle as drizzleNode } from "drizzle-orm/node-postgres";
 import { drizzle as drizzlePGlite } from "drizzle-orm/pglite";
 import { PGlite } from "@electric-sql/pglite";
 import { Pool } from "pg";
-import * as schema from "./schema/index.js";
+import * as schema from "./schema/index";
 import path from "path";
 import { fileURLToPath } from "url";
 
@@ -48,6 +48,6 @@ export const db = globalForDb.db;
 export type DB = typeof db;
 
 // Re-export schema and drizzle operators for convenience
-export * from "./schema/index.js";
-export { seed } from "./seed.js";
+export * from "./schema/index";
+export { seed } from "./seed";
 export { eq, and, or, gte, lte, desc, isNull, isNotNull, sql, inArray } from "drizzle-orm";
