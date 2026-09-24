@@ -20,6 +20,11 @@ export const auth = betterAuth({
   }),
   trustedOrigins: [
     process.env["WEB_URL"] ?? "http://localhost:3000",
+    "http://localhost:3000",
+    "http://localhost:3001",
+    "https://calmcoins.com",
+    "https://www.calmcoins.com",
+    "http://calmcoins.com",
   ],
   emailAndPassword: {
     enabled: true,

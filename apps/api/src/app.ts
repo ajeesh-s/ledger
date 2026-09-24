@@ -17,14 +17,11 @@ import { seed } from "@ledger/db";
 };
 
 export async function buildApp() {
-  // In non-production (dev/test): auto-run seed to ensure DB tables + demo data exist.
-  // In production: skip this — use `pnpm --filter @ledger/db db:push` as a deploy step.
-  if (process.env.NODE_ENV !== "production") {
-    try {
-      await seed();
-    } catch (seedErr) {
-      console.warn("DB Auto-seed warning (dev):", seedErr);
-    }
+  // Auto-run DB schema DDL & seed to ensure all PostgreSQL tables exist on server startup
+  try {
+    await seed();
+  } catch (seedErr) {
+    console.warn("DB Schema Initialization Warning:", seedErr);
   }
 
   const app = Fastify({

@@ -3,19 +3,17 @@ import type { FastifyError, FastifyReply, FastifyRequest } from "fastify";
 
 export function errorHandler(
   error: FastifyError,
-  _request: FastifyRequest,
+  request: FastifyRequest,
   reply: FastifyReply,
 ): void {
   const statusCode = error.statusCode ?? 500;
 
-  if (statusCode >= 500) {
-    reply.log.error(error, "Internal server error");
-  }
+  console.error(`❌ API Error [${request.method} ${request.url}] Status ${statusCode}:`, error);
 
   reply.status(statusCode).send({
     error: {
       code: error.code ?? "INTERNAL_ERROR",
-      message: statusCode >= 500 ? "An unexpected error occurred." : error.message,
+      message: error.message || "An unexpected error occurred.",
     },
   });
 }
