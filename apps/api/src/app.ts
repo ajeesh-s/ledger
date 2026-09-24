@@ -17,14 +17,19 @@ import { seed } from "@ledger/db";
 };
 
 export async function buildApp() {
-  // Auto-run DB schema DDL & seed to ensure all PostgreSQL tables exist on server startup
-  try {
-    await seed();
-  } catch (seedErr) {
-    console.warn("DB Schema Initialization Warning:", seedErr);
+  // Auto-run DB schema DDL & seed to ensure all PostgreSQL tables exist on server startup (with retries)
+  for (let attempt = 1; attempt <= 3; attempt++) {
+    try {
+      await seed();
+      break;
+    } catch (seedErr) {
+      console.warn(`DB Schema Initialization Attempt ${attempt}/3 Warning:`, seedErr);
+      if (attempt < 3) await new Promise((res) => setTimeout(res, 1000));
+    }
   }
 
   const app = Fastify({
+    trustProxy: true,
     logger: {
       level: process.env["LOG_LEVEL"] ?? "info",
     },
@@ -77,7 +82,11 @@ export async function buildApp() {
       },
     },
   }, async (req, reply) => {
-    const url = new URL(req.url, `${req.protocol}://${req.hostname}`);
+    const proto = (req.headers["x-forwarded-proto"] as string) || req.protocol || "https";
+    const host = (req.headers["x-forwarded-host"] as string) || req.headers["host"] || req.hostname;
+    const origin = `${proto}://${host}`;
+    const url = new URL(req.url, origin);
+
     const headers = new Headers();
     for (const [key, val] of Object.entries(req.headers)) {
       if (val !== undefined) {

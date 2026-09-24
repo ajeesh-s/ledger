@@ -8,7 +8,8 @@ import * as schema from "@ledger/db/schema";
 import { isNull } from "drizzle-orm";
 
 export const auth = betterAuth({
-  baseURL: process.env["BETTER_AUTH_URL"] ?? "http://localhost:4000",
+  secret: process.env["BETTER_AUTH_SECRET"] ?? "calmcoins_production_super_secret_auth_key_minimum_32_chars_long",
+  baseURL: process.env["BETTER_AUTH_URL"] ?? "https://calmcoins.com",
   database: drizzleAdapter(db, {
     provider: "pg",
     schema: {
@@ -19,9 +20,10 @@ export const auth = betterAuth({
     },
   }),
   trustedOrigins: [
-    process.env["WEB_URL"] ?? "http://localhost:3000",
+    process.env["WEB_URL"] ?? "https://calmcoins.com",
     "http://localhost:3000",
     "http://localhost:3001",
+    "http://localhost:4000",
     "https://calmcoins.com",
     "https://www.calmcoins.com",
     "http://calmcoins.com",
