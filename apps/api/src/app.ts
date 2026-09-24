@@ -38,6 +38,9 @@ export async function buildApp() {
     process.env["WEB_URL"] ?? "http://localhost:3000",
     "http://localhost:3000",
     "http://localhost:3001",
+    "https://calmcoins.com",
+    "https://www.calmcoins.com",
+    "http://calmcoins.com",
   ].filter(Boolean);
 
   await app.register(cors, {

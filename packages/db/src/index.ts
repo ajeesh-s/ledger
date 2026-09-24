@@ -39,7 +39,7 @@ if (!globalForDb.db) {
   } else {
     // PGlite fallback — zero-config embedded DB for CI / quick local dev without Postgres
     const pgliteDataDir = process.env["PGLITE_DATA_DIR"] || defaultPgliteDir;
-    globalForDb.pglite = new PGlite(pgliteDataDir);
+    globalForDb.pglite = process.env.VITEST ? new PGlite() : new PGlite(pgliteDataDir);
     globalForDb.db = drizzlePGlite(globalForDb.pglite, { schema });
   }
 }

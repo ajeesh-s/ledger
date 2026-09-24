@@ -31,11 +31,11 @@ export async function seed() {
     );
   `);
 
-  await db.execute(sql`
+  await safeExec(sql`
     ALTER TABLE users ADD COLUMN IF NOT EXISTS image text;
   `);
 
-  await db.execute(sql`
+  await safeExec(sql`
     CREATE TABLE IF NOT EXISTS ledger_accounts (
       id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
       user_id text NOT NULL REFERENCES users(id) ON DELETE CASCADE,
@@ -48,7 +48,7 @@ export async function seed() {
     );
   `);
 
-  await db.execute(sql`
+  await safeExec(sql`
     CREATE TABLE IF NOT EXISTS categories (
       id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
       user_id text REFERENCES users(id) ON DELETE CASCADE,
@@ -65,11 +65,11 @@ export async function seed() {
     );
   `);
 
-  await db.execute(sql`
+  await safeExec(sql`
     ALTER TABLE categories ADD COLUMN IF NOT EXISTS image_key text;
   `);
 
-  await db.execute(sql`
+  await safeExec(sql`
     CREATE TABLE IF NOT EXISTS budget_periods (
       id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
       user_id text NOT NULL REFERENCES users(id) ON DELETE CASCADE,
@@ -80,7 +80,7 @@ export async function seed() {
     );
   `);
 
-  await db.execute(sql`
+  await safeExec(sql`
     CREATE TABLE IF NOT EXISTS budget_allocations (
       id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
       period_id uuid NOT NULL REFERENCES budget_periods(id) ON DELETE CASCADE,
@@ -90,7 +90,7 @@ export async function seed() {
     );
   `);
 
-  await db.execute(sql`
+  await safeExec(sql`
     CREATE TABLE IF NOT EXISTS transactions (
       id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
       client_id uuid NOT NULL DEFAULT gen_random_uuid(),
@@ -106,7 +106,7 @@ export async function seed() {
     );
   `);
 
-  await db.execute(sql`
+  await safeExec(sql`
     CREATE TABLE IF NOT EXISTS debts (
       id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
       user_id text NOT NULL REFERENCES users(id) ON DELETE CASCADE,
@@ -123,7 +123,7 @@ export async function seed() {
     );
   `);
 
-  await db.execute(sql`
+  await safeExec(sql`
     CREATE TABLE IF NOT EXISTS user_subscriptions (
       id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
       user_id text NOT NULL REFERENCES users(id) ON DELETE CASCADE,
@@ -142,7 +142,7 @@ export async function seed() {
     );
   `);
 
-  await db.execute(sql`
+  await safeExec(sql`
     CREATE TABLE IF NOT EXISTS subscriptions (
       id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
       user_id text NOT NULL REFERENCES users(id) ON DELETE CASCADE,
@@ -160,7 +160,7 @@ export async function seed() {
     );
   `);
 
-  await db.execute(sql`
+  await safeExec(sql`
     CREATE TABLE IF NOT EXISTS user_modules (
       user_id text NOT NULL REFERENCES users(id) ON DELETE CASCADE,
       module_key text NOT NULL,
@@ -170,15 +170,15 @@ export async function seed() {
     );
   `);
 
-  await db.execute(sql`
+  await safeExec(sql`
     ALTER TABLE users ADD COLUMN IF NOT EXISTS role text NOT NULL DEFAULT 'user';
   `);
 
-  await db.execute(sql`
+  await safeExec(sql`
     ALTER TABLE users ADD COLUMN IF NOT EXISTS image text;
   `);
 
-  await db.execute(sql`
+  await safeExec(sql`
     CREATE TABLE IF NOT EXISTS sessions (
       id text PRIMARY KEY,
       user_id text NOT NULL REFERENCES users(id) ON DELETE CASCADE,
@@ -191,7 +191,7 @@ export async function seed() {
     );
   `);
 
-  await db.execute(sql`
+  await safeExec(sql`
     CREATE TABLE IF NOT EXISTS auth_accounts (
       id text PRIMARY KEY,
       user_id text NOT NULL REFERENCES users(id) ON DELETE CASCADE,
@@ -210,7 +210,7 @@ export async function seed() {
     );
   `);
 
-  await db.execute(sql`
+  await safeExec(sql`
     CREATE TABLE IF NOT EXISTS verifications (
       id text PRIMARY KEY,
       identifier text NOT NULL,
