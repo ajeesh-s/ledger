@@ -7,11 +7,7 @@ const nextConfig: NextConfig = {
   async rewrites() {
     const targetApi =
       process.env.API_INTERNAL_URL ||
-      (process.env.NEXT_PUBLIC_API_URL && !process.env.NEXT_PUBLIC_API_URL.includes("localhost")
-        ? process.env.NEXT_PUBLIC_API_URL
-        : process.env.NODE_ENV === "production"
-        ? "http://api:4000"
-        : "http://localhost:4000");
+      (process.env.NODE_ENV === "production" ? "http://api:4000" : "http://localhost:4000");
 
     return [
       {
