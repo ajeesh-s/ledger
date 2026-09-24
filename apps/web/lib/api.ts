@@ -1,13 +1,29 @@
 // apps/web/lib/api.ts
 // Client API helper for communicating with Fastify backend
 
-const API_BASE_URL = process.env["NEXT_PUBLIC_API_URL"] ?? "http://localhost:4000";
+export function getApiBaseUrl(): string {
+  if (typeof window !== "undefined") {
+    const envUrl = process.env.NEXT_PUBLIC_API_URL;
+    const isLocalhost = window.location.hostname === "localhost" || window.location.hostname === "127.0.0.1";
+
+    if (envUrl && (!envUrl.includes("localhost") || isLocalhost)) {
+      return envUrl;
+    }
+
+    if (!isLocalhost) {
+      return window.location.origin;
+    }
+  }
+
+  return process.env["NEXT_PUBLIC_API_URL"] ?? "http://localhost:4000";
+}
 
 export async function fetchApi<T>(
   endpoint: string,
   options: RequestInit = {}
 ): Promise<T> {
-  const url = `${API_BASE_URL}${endpoint.startsWith("/") ? endpoint : `/${endpoint}`}`;
+  const baseUrl = getApiBaseUrl();
+  const url = `${baseUrl}${endpoint.startsWith("/") ? endpoint : `/${endpoint}`}`;
 
   const headers = new Headers(options.headers);
   if (!headers.has("Content-Type") && options.body && typeof options.body === "string") {

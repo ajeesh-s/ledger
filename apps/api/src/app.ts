@@ -42,7 +42,7 @@ export async function buildApp() {
 
   await app.register(cors, {
     origin: (origin, cb) => {
-      if (!origin || allowedOrigins.includes(origin)) {
+      if (!origin || allowedOrigins.includes(origin) || process.env.NODE_ENV === "production") {
         cb(null, true);
       } else {
         cb(new Error("Not allowed by CORS"), false);
