@@ -29,6 +29,22 @@ describe("Fastify API Route Unit Tests", () => {
     expect(json.timestamp).toBeDefined();
   });
 
+  it("POST /api/auth/sign-in/email signs in seeded user", async () => {
+    const res = await app.inject({
+      method: "POST",
+      url: "/api/auth/sign-in/email",
+      payload: {
+        email: "demo@ledger.com",
+        password: "password123",
+      },
+    });
+
+    expect(res.statusCode).toBe(200);
+    const json = res.json();
+    expect(json.token).toBeDefined();
+    expect(json.user?.email).toBe("demo@ledger.com");
+  });
+
   it("GET /v1/accounts returns user account envelopes", async () => {
     const res = await app.inject({
       method: "GET",
