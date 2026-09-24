@@ -38,8 +38,12 @@ if (!globalForDb.db) {
     globalForDb.db = drizzleNode(pool, { schema });
   } else {
     // PGlite fallback — zero-config embedded DB for CI / quick local dev without Postgres
-    const pgliteDataDir = process.env["PGLITE_DATA_DIR"] || defaultPgliteDir;
-    globalForDb.pglite = process.env.VITEST ? new PGlite() : new PGlite(pgliteDataDir);
+    try {
+      const pgliteDataDir = process.env["PGLITE_DATA_DIR"] || defaultPgliteDir;
+      globalForDb.pglite = process.env.VITEST ? new PGlite() : new PGlite(pgliteDataDir);
+    } catch (_) {
+      globalForDb.pglite = new PGlite();
+    }
     globalForDb.db = drizzlePGlite(globalForDb.pglite, { schema });
   }
 }
