@@ -1,7 +1,7 @@
 // apps/api/src/routes/v1/admin.ts — Admin Backoffice Management API
 
 import type { FastifyInstance } from "fastify";
-import { db, users, userModules, subscriptions, userSubscriptions, transactions, ledgerAccounts, categories, eq, sql } from "@ledger/db";
+import { db, users, userModules, subscriptions, userSubscriptions, transactions, ledgerAccounts, categories, eq, and, sql } from "@ledger/db";
 import { requireAuth, type AuthenticatedRequest } from "../../middleware/auth.js";
 import { z } from "zod";
 
@@ -178,4 +178,120 @@ export async function adminRoutes(app: FastifyInstance) {
 
     return { data: updated };
   });
+
+  // GET /v1/admin/categories — List system default categories & subcategories (userId IS NULL)
+  app.get("/categories", async (req, reply) => {
+    const authReq = req as AuthenticatedRequest;
+    if (!ensureAdmin(authReq, reply)) return;
+
+    const defaultCats = await db
+      .select()
+      .from(categories)
+      .where(sql`user_id IS NULL`)
+      .orderBy(categories.sortOrder, categories.name);
+
+    return { data: defaultCats };
+  });
+
+  // POST /v1/admin/categories — Create a new system default category or subcategory
+  app.post("/categories", async (req, reply) => {
+    const authReq = req as AuthenticatedRequest;
+    if (!ensureAdmin(authReq, reply)) return;
+
+    const CategorySchema = z.object({
+      name: z.string().min(1).max(100),
+      kind: z.enum(["income", "expense"]),
+      parentId: z.string().nullable().optional(),
+      iconKey: z.string().default("IconTag"),
+      colour: z.string().default("#10B981"),
+      sortOrder: z.number().int().optional(),
+    });
+
+    const body = CategorySchema.parse(req.body);
+
+    const [newCat] = await db
+      .insert(categories)
+      .values({
+        userId: null,
+        parentId: body.parentId ?? null,
+        kind: body.kind,
+        name: body.name,
+        iconKey: body.iconKey,
+        colour: body.colour,
+        sortOrder: body.sortOrder ?? 0,
+      })
+      .returning();
+
+    return reply.status(201).send({ data: newCat });
+  });
+
+  // PATCH /v1/admin/categories/:id — Update system default category
+  app.patch("/categories/:id", async (req, reply) => {
+    const authReq = req as AuthenticatedRequest;
+    if (!ensureAdmin(authReq, reply)) return;
+
+    const { id } = req.params as { id: string };
+    const UpdateSchema = z.object({
+      name: z.string().min(1).max(100).optional(),
+      kind: z.enum(["income", "expense"]).optional(),
+      parentId: z.string().nullable().optional(),
+      iconKey: z.string().optional(),
+      colour: z.string().optional(),
+      sortOrder: z.number().int().optional(),
+      isArchived: z.boolean().optional(),
+    });
+
+    const body = UpdateSchema.parse(req.body);
+
+    const [updated] = await db
+      .update(categories)
+      .set({
+        ...body,
+        updatedAt: new Date(),
+      })
+      .where(and(eq(categories.id, id), sql`user_id IS NULL`))
+      .returning();
+
+    if (!updated) {
+      return reply.status(404).send({ error: { code: "NOT_FOUND", message: "System default category not found." } });
+    }
+
+    return { data: updated };
+  });
+
+  // DELETE /v1/admin/categories/:id — Archive system default category
+  app.delete("/categories/:id", async (req, reply) => {
+    const authReq = req as AuthenticatedRequest;
+    if (!ensureAdmin(authReq, reply)) return;
+
+    const { id } = req.params as { id: string };
+
+    const [archived] = await db
+      .update(categories)
+      .set({ isArchived: true, updatedAt: new Date() })
+      .where(and(eq(categories.id, id), sql`user_id IS NULL`))
+      .returning();
+
+    if (!archived) {
+      return reply.status(404).send({ error: { code: "NOT_FOUND", message: "System default category not found." } });
+    }
+
+    return { success: true, message: `Archived category ${archived.name}` };
+  });
+
+  // GET /v1/admin/account-templates — List standard default Account Envelope templates
+  app.get("/account-templates", async (req, reply) => {
+    const authReq = req as AuthenticatedRequest;
+    if (!ensureAdmin(authReq, reply)) return;
+
+    return {
+      data: [
+        { id: "tmpl_checking", name: "Checking Account", type: "checking", description: "Primary operational cash envelope for income & bills" },
+        { id: "tmpl_savings", name: "Emergency Savings", type: "savings", description: "High-yield reserve envelope for unexpected expenses" },
+        { id: "tmpl_credit", name: "Credit Line", type: "credit", description: "Revolving credit line or card envelope" },
+        { id: "tmpl_cash", name: "Cash Wallet", type: "cash", description: "Physical cash envelope for day-to-day petty cash" },
+      ],
+    };
+  });
 }
+

@@ -1,4 +1,5 @@
-import { db, users, accounts as authAccounts, ledgerAccounts, categories, budgetPeriods, budgetAllocations, transactions, debts, userSubscriptions, eq, and, sql } from "./index";
+import { db, users, accounts as authAccounts, ledgerAccounts, categories, budgetPeriods, budgetAllocations, transactions, debts, userSubscriptions, eq, and, isNull, sql } from "./index";
+import { STATIC_DEFAULT_CATEGORIES } from "@ledger/core";
 import { randomUUID } from "crypto";
 
 export async function seed() {
@@ -222,6 +223,54 @@ export async function seed() {
   `);
 
   // ==========================================
+  // SEED SYSTEM DEFAULT CATEGORIES & SUBCATEGORIES (userId: null)
+  // ==========================================
+  const systemCategoriesInDb = await db.select().from(categories).where(isNull(categories.userId));
+  if (systemCategoriesInDb.length === 0) {
+    console.log("📦 Seeding System Default Categories & Subcategories...");
+    
+    const idMap = new Map<string, string>(); // static id -> database uuid
+
+    // First seed top-level categories (parentId === null)
+    const topLevelDefs = STATIC_DEFAULT_CATEGORIES.filter((c) => !c.parentId);
+    for (const cat of topLevelDefs) {
+      const catUuid = randomUUID();
+      idMap.set(cat.id, catUuid);
+      await db.insert(categories).values({
+        id: catUuid,
+        userId: null,
+        parentId: null,
+        kind: cat.kind,
+        name: cat.name,
+        iconKey: cat.iconKey,
+        colour: cat.colour,
+        sortOrder: 0,
+      });
+    }
+
+    // Next seed subcategories (parentId !== null)
+    const subDefs = STATIC_DEFAULT_CATEGORIES.filter((c) => c.parentId);
+    for (const sub of subDefs) {
+      const parentUuid = idMap.get(sub.parentId!);
+      if (parentUuid) {
+        const subUuid = randomUUID();
+        idMap.set(sub.id, subUuid);
+        await db.insert(categories).values({
+          id: subUuid,
+          userId: null,
+          parentId: parentUuid,
+          kind: sub.kind,
+          name: sub.name,
+          iconKey: sub.iconKey,
+          colour: sub.colour,
+          sortOrder: 0,
+        });
+      }
+    }
+    console.log(`✓ Seeded ${idMap.size} System Default Categories & Subcategories`);
+  }
+
+  // ==========================================
   // SINGLE USER SEED: Super Admin User (admin@ledger.com)
   // ==========================================
   let [adminUser] = await db.select().from(users).where(eq(users.email, "admin@ledger.com"));
@@ -277,7 +326,7 @@ export async function seed() {
     debtDefs: Array<{ name: string; balanceMinor: bigint; apr: string; minPaymentMinor: bigint; currency: string }>,
     subDefs: Array<{ name: string; amountMinor: bigint; currency: string; billingDay: number }>
   ) => {
-    // Accounts
+    // Standard Account Envelopes
     let existingAccounts = await db.select().from(ledgerAccounts).where(eq(ledgerAccounts.userId, user.id));
     if (existingAccounts.length === 0) {
       existingAccounts = await db.insert(ledgerAccounts).values(
@@ -285,7 +334,7 @@ export async function seed() {
       ).returning();
     }
 
-    // Categories
+    // User-customized or user-owned categories
     let existingCategories = await db.select().from(categories).where(eq(categories.userId, user.id));
     if (existingCategories.length === 0) {
       existingCategories = await db.insert(categories).values(
@@ -374,12 +423,14 @@ export async function seed() {
     }
   };
 
-  // Seed Super Admin User Financial Data (USD)
+  // Seed Super Admin User Financial Data & Standard Account Envelopes (USD)
   await seedUserData(
     adminUser,
     [
-      { name: "Executive Treasury", currency: "USD" },
-      { name: "Corporate Reserve Card", currency: "USD" },
+      { name: "Checking Account", currency: "USD" },
+      { name: "Emergency Savings", currency: "USD" },
+      { name: "Credit Line", currency: "USD" },
+      { name: "Cash Wallet", currency: "USD" },
     ],
     [
       { name: "Enterprise Salary", kind: "income", colour: "#10B981" },
@@ -392,7 +443,7 @@ export async function seed() {
       { accountIdx: 0, catName: "Enterprise Salary", amountMinor: 650000n, occurredOn: "2026-09-01", note: "Monthly Executive Compensation", currency: "USD" },
       { accountIdx: 0, catName: "Consulting Fee", amountMinor: 120000n, occurredOn: "2026-09-10", note: "Client Advisory Retainer", currency: "USD" },
       { accountIdx: 0, catName: "Cloud Server Hosting", amountMinor: -45000n, occurredOn: "2026-09-05", note: "AWS Server Infrastructure", currency: "USD" },
-      { accountIdx: 1, catName: "SaaS Tools", amountMinor: -28000n, occurredOn: "2026-09-12", note: "Enterprise License Renewal", currency: "USD" },
+      { accountIdx: 2, catName: "SaaS Tools", amountMinor: -28000n, occurredOn: "2026-09-12", note: "Enterprise License Renewal", currency: "USD" },
     ],
     [{ name: "Corporate Credit Line", balanceMinor: 500000n, apr: "14.5", minPaymentMinor: 15000n, currency: "USD" }],
     [

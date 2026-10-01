@@ -271,5 +271,48 @@ describe("Fastify API Route Unit Tests (Super Admin)", () => {
     expect(Array.isArray(json.data)).toBe(true);
     expect(json.data.length).toBeGreaterThanOrEqual(1);
   });
+
+  it("GET /v1/admin/categories lists system default categories for Super Admin", async () => {
+    const res = await app.inject({
+      method: "GET",
+      url: "/v1/admin/categories",
+      headers: { "x-user-email": adminEmail },
+    });
+
+    expect(res.statusCode).toBe(200);
+    const json = res.json();
+    expect(Array.isArray(json.data)).toBe(true);
+  });
+
+  it("POST /v1/admin/categories creates a new system default category", async () => {
+    const res = await app.inject({
+      method: "POST",
+      url: "/v1/admin/categories",
+      headers: { "x-user-email": adminEmail },
+      payload: {
+        name: "Test Executive Perk",
+        kind: "income",
+        colour: "#10B981",
+      },
+    });
+
+    expect(res.statusCode).toBe(201);
+    const json = res.json();
+    expect(json.data.name).toBe("Test Executive Perk");
+  });
+
+  it("GET /v1/admin/account-templates returns default account envelope templates", async () => {
+    const res = await app.inject({
+      method: "GET",
+      url: "/v1/admin/account-templates",
+      headers: { "x-user-email": adminEmail },
+    });
+
+    expect(res.statusCode).toBe(200);
+    const json = res.json();
+    expect(Array.isArray(json.data)).toBe(true);
+    expect(json.data.length).toBe(4);
+  });
 });
+
 
