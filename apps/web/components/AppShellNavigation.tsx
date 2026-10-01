@@ -175,20 +175,6 @@ export function AppShellNavigation({ children }: { children: React.ReactNode }) 
               </motion.button>
             )}
 
-            {!isAdmin && (
-              <motion.button
-                whileHover={{ scale: 1.05 }}
-                whileTap={{ scale: 0.95 }}
-                type="button"
-                onClick={() => setQuickLogOpen(true)}
-                className="hidden sm:flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-[var(--color-primary)] hover:bg-[var(--color-primary-hover)] text-[var(--color-on-primary)] text-xs font-extrabold shadow-md transition-all cursor-pointer"
-              >
-                <Zap className="w-3.5 h-3.5" />
-                <span>+ Quick Log</span>
-                <kbd className="hidden lg:inline-block px-1 py-0.2 text-[9px] bg-white/20 rounded font-mono">N</kbd>
-              </motion.button>
-            )}
-
             <ThemeToggle compact />
 
             {/* Profile Dropdown */}
