@@ -12,16 +12,16 @@ const TransactionQuerySchema = z.object({
   startDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional(),
   endDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional(),
   search: z.string().optional(),
-  limit: z.coerce.number().int().min(1).max(100).default(50),
+  limit: z.coerce.number().int().min(1).max(5000).default(50),
   offset: z.coerce.number().int().min(0).default(0),
 });
 
 const CreateTransactionSchema = z.object({
-  clientId: z.string().uuid(),
+  clientId: z.string().uuid().optional(),
   accountId: z.string().uuid(),
   categoryId: z.string().uuid().nullable().optional(),
   amountMinor: z.coerce.bigint(),
-  currency: z.string().length(3).default("GBP"),
+  currency: z.string().length(3).optional(),
   occurredOn: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
   note: z.string().max(500).nullable().optional(),
   idempotencyKey: z.string().optional(),
@@ -114,15 +114,18 @@ export async function transactionsRoutes(app: FastifyInstance) {
     }
 
     // Insert new transaction
+    const txClientId = body.clientId ?? crypto.randomUUID();
+    const txCurrency = (body.currency || authReq.user.baseCurrency || "USD").toUpperCase();
+
     const [newTx] = await db
       .insert(transactions)
       .values({
-        clientId: body.clientId,
+        clientId: txClientId,
         userId: authReq.user.id,
         accountId: body.accountId,
         categoryId: body.categoryId ?? null,
         amountMinor: body.amountMinor,
-        currency: body.currency.toUpperCase(),
+        currency: txCurrency,
         occurredOn: body.occurredOn,
         note: body.note ?? null,
       })
