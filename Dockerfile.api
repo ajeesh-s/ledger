@@ -13,7 +13,7 @@ COPY package.json pnpm-lock.yaml pnpm-workspace.yaml turbo.json tsconfig.base.js
 
 # Copy all packages and apps
 COPY packages/ ./packages/
-COPY apps/api/ ./apps/api/
+COPY apps/ ./apps/
 
 # Install dependencies with frozen lockfile
 RUN pnpm install --frozen-lockfile
@@ -29,7 +29,7 @@ ENV NODE_ENV=production
 # Copy root workspace manifests
 COPY package.json pnpm-lock.yaml pnpm-workspace.yaml ./
 COPY packages/ ./packages/
-COPY apps/api/ ./apps/api/
+COPY apps/ ./apps/
 
 # Install production dependencies
 RUN pnpm install --prod --frozen-lockfile
