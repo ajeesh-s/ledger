@@ -222,7 +222,7 @@ export async function seed() {
   `);
 
   // ==========================================
-  // USER 1: Admin User (admin@ledger.com - USD)
+  // SINGLE USER SEED: Super Admin User (admin@ledger.com)
   // ==========================================
   let [adminUser] = await db.select().from(users).where(eq(users.email, "admin@ledger.com"));
   if (!adminUser) {
@@ -235,45 +235,20 @@ export async function seed() {
       baselineIncomeMinor: 650000n, // $6,500.00
       role: "super_admin",
     }).returning();
-    console.log("✓ Created Admin User: admin@ledger.com");
+    console.log("✓ Created Super Admin User: admin@ledger.com");
   } else if (adminUser.role !== "super_admin") {
     await db.update(users).set({ role: "super_admin" }).where(eq(users.id, adminUser.id));
     adminUser.role = "super_admin" as any;
   }
 
-  // ==========================================
-  // USER 2: Normal User 1 (alex@ledger.com - EUR)
-  // ==========================================
-  let [alexUser] = await db.select().from(users).where(eq(users.email, "alex@ledger.com"));
-  if (!alexUser) {
-    [alexUser] = await db.insert(users).values({
-      id: randomUUID(),
-      email: "alex@ledger.com",
-      name: "Alex Johnson (Tech Lead)",
-      baseCurrency: "EUR",
-      paydayAnchorDay: 25,
-      baselineIncomeMinor: 420000n, // €4,200.00
-      role: "user",
-    }).returning();
-    console.log("✓ Created Normal User 1: alex@ledger.com");
+  // Remove any non-admin users so ONLY Super Admin exists in the database
+  const extraUsers = await db.select().from(users).where(sql`email != 'admin@ledger.com'`);
+  for (const u of extraUsers) {
+    await db.delete(users).where(eq(users.id, u.id));
+    console.log(`🧹 Purged user: ${u.email}`);
   }
 
-  // ==========================================
-  // USER 3: Normal User 2 (demo@ledger.com - GBP)
-  // ==========================================
-  let [demoUser] = await db.select().from(users).where(eq(users.email, "demo@ledger.com"));
-  if (!demoUser) {
-    [demoUser] = await db.insert(users).values({
-      id: randomUUID(),
-      email: "demo@ledger.com",
-      name: "Demo User (Sarah)",
-      baseCurrency: "GBP",
-      paydayAnchorDay: 1,
-    }).returning();
-    console.log("✓ Created Normal User 2: demo@ledger.com");
-  }
-
-  // Ensure password credentials exist for seeded users (password123)
+  // Ensure password credential exists for Super Admin (password123)
   const defaultPasswordHash = "f21a761f09c7075eb976679dc97979e1:4e028091e46dd28e92b2bc1b9e8d0c76c8a6720834fe2bb8fc775bde84adcc736566c8a3c30509c49bd578e5b3ec5830350f246bfa795f67c7d82df73c8729c5";
   const ensurePasswordAccount = async (user: any) => {
     const existing = await db
@@ -292,8 +267,6 @@ export async function seed() {
   };
 
   if (adminUser) await ensurePasswordAccount(adminUser);
-  if (alexUser) await ensurePasswordAccount(alexUser);
-  if (demoUser) await ensurePasswordAccount(demoUser);
 
   // Seed Data Generator Helper
   const seedUserData = async (
@@ -401,7 +374,7 @@ export async function seed() {
     }
   };
 
-  // Seed Admin User Data (USD)
+  // Seed Super Admin User Financial Data (USD)
   await seedUserData(
     adminUser,
     [
@@ -428,59 +401,7 @@ export async function seed() {
     ]
   );
 
-  // Seed Alex User Data (EUR)
-  await seedUserData(
-    alexUser,
-    [
-      { name: "Euro Primary Account", currency: "EUR" },
-      { name: "European Savings Vault", currency: "EUR" },
-    ],
-    [
-      { name: "Tech Lead Salary", kind: "income", colour: "#10B981" },
-      { name: "European Rent", kind: "expense", colour: "#EF4444" },
-      { name: "Organic Supermarket", kind: "expense", colour: "#F59E0B" },
-      { name: "Gym & Fitness", kind: "expense", colour: "#8B5CF6" },
-    ],
-    [
-      { accountIdx: 0, catName: "Tech Lead Salary", amountMinor: 420000n, occurredOn: "2026-09-25", note: "Monthly Tech Lead Payroll", currency: "EUR" },
-      { accountIdx: 0, catName: "European Rent", amountMinor: -135000n, occurredOn: "2026-09-02", note: "Berlin Apartment Rental", currency: "EUR" },
-      { accountIdx: 0, catName: "Organic Supermarket", amountMinor: -22000n, occurredOn: "2026-09-08", note: "Bio Markt Groceries", currency: "EUR" },
-      { accountIdx: 0, catName: "Gym & Fitness", amountMinor: -4500n, occurredOn: "2026-09-14", note: "Urban Sports Club", currency: "EUR" },
-    ],
-    [{ name: "Auto Loan (EV)", balanceMinor: 820000n, apr: "4.9", minPaymentMinor: 22000n, currency: "EUR" }],
-    [
-      { name: "Apple One Premier", amountMinor: 3295n, currency: "EUR", billingDay: 18 },
-      { name: "Urban Sports Club", amountMinor: 5000n, currency: "EUR", billingDay: 14 },
-    ]
-  );
-
-  // Seed Demo User Data (GBP)
-  await seedUserData(
-    demoUser,
-    [
-      { name: "Main Checking Account", currency: "GBP" },
-      { name: "Everyday Cash", currency: "GBP" },
-    ],
-    [
-      { name: "Salary Income", kind: "income", colour: "#10B981" },
-      { name: "Rent & Housing", kind: "expense", colour: "#EF4444" },
-      { name: "Groceries", kind: "expense", colour: "#F59E0B" },
-      { name: "Entertainment & Subs", kind: "expense", colour: "#6366F1" },
-    ],
-    [
-      { accountIdx: 0, catName: "Salary Income", amountMinor: 350000n, occurredOn: "2026-09-01", note: "Monthly Salary Deposit", currency: "GBP" },
-      { accountIdx: 0, catName: "Rent & Housing", amountMinor: -120000n, occurredOn: "2026-09-02", note: "Monthly Rent Transfer", currency: "GBP" },
-      { accountIdx: 0, catName: "Groceries", amountMinor: -9520n, occurredOn: "2026-09-06", note: "Sainsburys Supermarket", currency: "GBP" },
-      { accountIdx: 0, catName: "Entertainment & Subs", amountMinor: -1599n, occurredOn: "2026-09-15", note: "Netflix Subscription", currency: "GBP" },
-    ],
-    [{ name: "Barclaycard Platinum", balanceMinor: 240000n, apr: "21.9", minPaymentMinor: 6000n, currency: "GBP" }],
-    [
-      { name: "Netflix Premium", amountMinor: 1599n, currency: "GBP", billingDay: 15 },
-      { name: "Spotify Family", amountMinor: 999n, currency: "GBP", billingDay: 1 },
-    ]
-  );
-
-  console.log("🎉 Monorepo Multi-User Seeding Complete! (Admin, User 1 Alex, User 2 Demo)");
+  console.log("🎉 Single Super Admin User Seeding Complete! (admin@ledger.com)");
 }
 
 // Auto-run if executed directly via CLI

@@ -72,18 +72,18 @@ export async function requireAuth(req: FastifyRequest, reply: FastifyReply) {
     // 3. DEV ONLY: Fallback to demo user if no valid session (local development convenience)
     //    In production this is skipped — unauthenticated requests get 401
     if (process.env.NODE_ENV !== "production") {
-      const [demoUser] = await db.select().from(users).where(eq(users.email, "demo@ledger.com")).limit(1);
+      const [adminUser] = await db.select().from(users).where(eq(users.email, "admin@ledger.com")).limit(1);
 
-      if (demoUser) {
+      if (adminUser) {
         (req as AuthenticatedRequest).user = {
-          id: demoUser.id,
-          email: demoUser.email,
-          name: demoUser.name,
-          role: demoUser.role as "user" | "admin" | "super_admin",
+          id: adminUser.id,
+          email: adminUser.email,
+          name: adminUser.name,
+          role: adminUser.role as "user" | "admin" | "super_admin",
         };
         (req as AuthenticatedRequest).session = {
-          id: `session-${demoUser.id}`,
-          userId: demoUser.id,
+          id: `session-${adminUser.id}`,
+          userId: adminUser.id,
           expiresAt: new Date(Date.now() + 86400000),
         };
         return;

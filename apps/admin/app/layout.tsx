@@ -1,6 +1,9 @@
 import "./globals.css";
+import "@mantine/core/styles.css";
 import type { Metadata } from "next";
 import { Plus_Jakarta_Sans } from "next/font/google";
+import { MantineProvider } from "@mantine/core";
+import { ledgerTheme } from "@ledger/ui";
 
 const plusJakartaSans = Plus_Jakarta_Sans({
   variable: "--font-sans",
@@ -29,8 +32,11 @@ export default function RootLayout({
   return (
     <html lang="en" suppressHydrationWarning>
       <body className={`${plusJakartaSans.variable} font-sans antialiased min-h-screen bg-[var(--color-bg)] text-[var(--color-text-primary)]`}>
-        {children}
+        <MantineProvider theme={ledgerTheme}>
+          {children}
+        </MantineProvider>
       </body>
     </html>
   );
 }
+

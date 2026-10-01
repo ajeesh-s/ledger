@@ -1,90 +1,92 @@
 @import "tailwindcss";
 
 :root, [data-theme="light"] {
-  --color-bg: #FAF7F7;
+  /* Modern Slate + Emerald Financial Design Tokens (Light) */
+  --color-bg: #F8FAFC;
   --color-surface: #FFFFFF;
-  --color-surface-2: #F3EEEF;
-  --color-border: #E6DADC;
-  --color-text-primary: #1F1416;
-  --color-text-secondary: #6B5A5D;
-  --color-text-muted: #9A8A8D;
-  --color-primary: #4D1821;
-  --color-primary-hover: #6A2331;
+  --color-surface-2: #F1F5F9;
+  --color-border: #E2E8F0;
+  --color-text-primary: #0F172A;
+  --color-text-secondary: #475569;
+  --color-text-muted: #94A3B8;
+  --color-primary: #0F766E;
+  --color-primary-hover: #0D9488;
   --color-on-primary: #FFFFFF;
-  --color-primary-subtle: #F7E3E7;
-  --color-secondary: #C9A24D;
-  --color-secondary-text: #8A6A22;
-  --color-secondary-subtle: #F6ECD2;
-  --color-success: #247A4A;
-  --color-error: #C8323C;
-  --color-warning: #A66700;
-  --color-info: #2F6FDB;
+  --color-primary-subtle: #CCFBF1;
+  --color-secondary: #D97706;
+  --color-secondary-text: #92400E;
+  --color-secondary-subtle: #FEF3C7;
+  --color-success: #059669;
+  --color-error: #E11D48;
+  --color-warning: #D97706;
+  --color-info: #2563EB;
 
-  /* Full burgundy scale */
-  --burgundy-50: #FCF3F5;
-  --burgundy-100: #F7E3E7;
-  --burgundy-200: #EDC2CC;
-  --burgundy-300: #DB93A3;
-  --burgundy-400: #C4657B;
-  --burgundy-500: #A8425A;
-  --burgundy-600: #8A3044;
-  --burgundy-700: #6A2331;
-  --burgundy-800: #4D1821;
-  --burgundy-900: #2E0E14;
+  /* Full Emerald scale */
+  --emerald-50: #F0FDF4;
+  --emerald-100: #DCFCE7;
+  --emerald-200: #BBF7D0;
+  --emerald-300: #86EFAC;
+  --emerald-400: #4ADE80;
+  --emerald-500: #10B981;
+  --emerald-600: #059669;
+  --emerald-700: #047857;
+  --emerald-800: #065F46;
+  --emerald-900: #064E3B;
 
   /* Chart / spending-category colours */
-  --chart-burgundy: #8A3044;
-  --chart-gold: #C9A24D;
-  --chart-sage: #5E9C86;
-  --chart-blue: #4E7BC4;
-  --chart-lavender: #8B72C9;
-  --chart-coral: #E07A5F;
-  --chart-teal: #2A9D9A;
-  --chart-slate: #7A8794;
+  --chart-burgundy: #0F766E;
+  --chart-gold: #D97706;
+  --chart-sage: #10B981;
+  --chart-blue: #2563EB;
+  --chart-lavender: #7C3AED;
+  --chart-coral: #E11D48;
+  --chart-teal: #0D9488;
+  --chart-slate: #64748B;
 }
 
 @media (prefers-color-scheme: dark) {
   :root:not([data-theme="light"]) {
-    --color-bg: #140E0F;
-    --color-surface: #1E1618;
-    --color-surface-2: #2A2023;
-    --color-border: #3A2E31;
-    --color-text-primary: #F6EEF0;
-    --color-text-secondary: #BFAFB3;
-    --color-text-muted: #8A7A7E;
-    --color-primary: #E39AAA;
-    --color-primary-hover: #EDC2CC;
-    --color-on-primary: #2E0E14;
-    --color-primary-subtle: #2E0E14;
-    --color-secondary: #D9B96A;
-    --color-secondary-text: #D9B96A;
-    --color-secondary-subtle: #2A2213;
-    --color-success: #5CC98A;
-    --color-error: #FF7A7F;
-    --color-warning: #F5B63F;
-    --color-info: #7EA8F5;
+    /* Modern Midnight Slate + Vivid Emerald Tokens (Dark) */
+    --color-bg: #0B0F17;
+    --color-surface: #131C2E;
+    --color-surface-2: #1E293B;
+    --color-border: #24334A;
+    --color-text-primary: #F8FAFC;
+    --color-text-secondary: #94A3B8;
+    --color-text-muted: #64748B;
+    --color-primary: #14B8A6;
+    --color-primary-hover: #2DD4BF;
+    --color-on-primary: #042F2E;
+    --color-primary-subtle: #134E4A;
+    --color-secondary: #F59E0B;
+    --color-secondary-text: #FBBF24;
+    --color-secondary-subtle: #451A03;
+    --color-success: #10B981;
+    --color-error: #F43F5E;
+    --color-warning: #F59E0B;
+    --color-info: #3B82F6;
   }
 }
 
 [data-theme="dark"], html.dark {
-  --color-bg: #140E0F;
-  --color-surface: #1E1618;
-  --color-surface-2: #2A2023;
-  --color-border: #3A2E31;
-  --color-text-primary: #F6EEF0;
-  --color-text-secondary: #BFAFB3;
-  --color-text-muted: #8A7A7E;
-  --color-primary: #E39AAA;
-  --color-primary-hover: #EDC2CC;
-  --color-on-primary: #2E0E14;
-  --color-primary-subtle: #2E0E14;
-  --color-secondary: #D9B96A;
-  --color-secondary-text: #D9B96A;
-  --color-secondary-subtle: #2A2213;
-  --color-success: #5CC98A;
-  --color-error: #FF7A7F;
-  --color-warning: #F5B63F;
-  --color-info: #7EA8F5;
+  --color-bg: #0B0F17;
+  --color-surface: #131C2E;
+  --color-surface-2: #1E293B;
+  --color-border: #24334A;
+  --color-text-primary: #F8FAFC;
+  --color-text-secondary: #94A3B8;
+  --color-text-muted: #64748B;
+  --color-primary: #14B8A6;
+  --color-primary-hover: #2DD4BF;
+  --color-on-primary: #042F2E;
+  --color-primary-subtle: #134E4A;
+  --color-secondary: #F59E0B;
+  --color-secondary-text: #FBBF24;
+  --color-secondary-subtle: #451A03;
+  --color-success: #10B981;
+  --color-error: #F43F5E;
+  --color-warning: #F59E0B;
+  --color-info: #3B82F6;
 }
 
 body {
@@ -96,7 +98,7 @@ body {
   transition: background-color 0.2s ease, color 0.2s ease;
 }
 
-/* WCAG AA Rule 2: Focus rings use --color-primary at 2px with 2px offset */
+/* WCAG AA Rule: Focus rings use --color-primary at 2px with 2px offset */
 *:focus-visible {
   outline: 2px solid var(--color-primary) !important;
   outline-offset: 2px !important;
@@ -106,22 +108,31 @@ body {
 .glass-card {
   background: var(--color-surface);
   border: 1px solid var(--color-border);
-  box-shadow: 0 4px 20px -2px rgba(0, 0, 0, 0.05);
-  transition: background 0.2s ease, border-color 0.2s ease;
+  box-shadow: 0 4px 20px -2px rgba(0, 0, 0, 0.04);
+  transition: background 0.2s ease, border-color 0.2s ease, box-shadow 0.2s ease;
 }
 
 .glass-nav {
-  background: var(--color-surface);
+  background: rgba(255, 255, 255, 0.85);
   border-bottom: 1px solid var(--color-border);
   backdrop-filter: blur(12px);
   -webkit-backdrop-filter: blur(12px);
 }
 
+[data-theme="dark"] .glass-nav, html.dark .glass-nav {
+  background: rgba(19, 28, 46, 0.85);
+}
+
 /* Form input styling */
 input, select, textarea {
-  background-color: var(--color-surface-2) !important;
+  background-color: var(--color-surface) !important;
   color: var(--color-text-primary) !important;
-  border-color: var(--color-border) !important;
+  border: 1px solid var(--color-border) !important;
+  transition: border-color 0.15s ease, box-shadow 0.15s ease;
+}
+
+input:focus, select:focus, textarea:focus {
+  border-color: var(--color-primary) !important;
 }
 
 input::placeholder, textarea::placeholder {

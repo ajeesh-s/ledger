@@ -4,13 +4,14 @@
 export function getApiBaseUrl(): string {
   if (typeof window !== "undefined") {
     const envUrl = process.env.NEXT_PUBLIC_API_URL;
-    const isLocalhost = window.location.hostname === "localhost" || window.location.hostname === "127.0.0.1";
+    const hostname = window.location?.hostname || "";
+    const isLocalhost = hostname === "localhost" || hostname === "127.0.0.1";
 
     if (envUrl && (!envUrl.includes("localhost") || isLocalhost)) {
       return envUrl;
     }
 
-    if (!isLocalhost) {
+    if (!isLocalhost && window.location?.origin) {
       return window.location.origin;
     }
   }

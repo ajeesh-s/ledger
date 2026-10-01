@@ -34,7 +34,7 @@ export function AppShellNavigation({ children }: { children: React.ReactNode }) 
   const [quickLogOpen, setQuickLogOpen] = React.useState(false);
   const [subscriptionModalOpen, setSubscriptionModalOpen] = React.useState(false);
   const [mounted, setMounted] = React.useState(false);
-  const [activeEmail, setActiveEmail] = React.useState<string>("demo@ledger.com");
+  const [activeEmail, setActiveEmail] = React.useState<string>("admin@ledger.com");
 
   React.useEffect(() => {
     setMounted(true);
@@ -134,7 +134,7 @@ export function AppShellNavigation({ children }: { children: React.ReactNode }) 
                     {isActive && (
                       <motion.div
                         layoutId="activePill"
-                        className="absolute inset-0 bg-[var(--color-primary)] rounded-full shadow-md shadow-burgundy-800/20 z-0"
+                        className="absolute inset-0 bg-[var(--color-primary)] rounded-full shadow-md shadow-emerald-900/20 z-0"
                         transition={{ type: "spring", stiffness: 450, damping: 35 }}
                       />
                     )}
@@ -214,68 +214,24 @@ export function AppShellNavigation({ children }: { children: React.ReactNode }) 
                       <p className="text-[var(--color-text-primary)] truncate font-bold">
                         {typeof window !== "undefined" && localStorage.getItem("ledger_user_email")
                           ? localStorage.getItem("ledger_user_email")
-                          : "demo@ledger.com"}
+                          : "admin@ledger.com"}
                       </p>
                     </div>
                     <ProBadge size="sm" variant={userPlan === "pro" ? "glowing" : "outline"} onClick={() => { setDropdownOpen(false); setSubscriptionModalOpen(true); }} />
                   </div>
 
                   <div className="py-1.5 border-b border-[var(--color-border)] space-y-1">
-                    <p className="px-3 text-[10px] uppercase font-bold text-[var(--color-text-muted)]">Switch Persona (Testing)</p>
+                    <p className="px-3 text-[10px] uppercase font-bold text-[var(--color-text-muted)]">Active Role</p>
                     
-                    <button
-                      type="button"
-                      onClick={() => {
-                        localStorage.setItem("ledger_user_email", "admin@ledger.com");
-                        setDropdownOpen(false);
-                        window.location.href = "/admin";
-                      }}
-                      className="w-full px-3 py-1.5 rounded-xl text-left hover:bg-[var(--color-surface-2)] text-[var(--color-text-primary)] flex items-center justify-between cursor-pointer"
-                    >
+                    <div className="px-3 py-1.5 text-left text-[var(--color-text-primary)] flex items-center justify-between">
                       <div className="flex items-center gap-2">
                         <span>👑</span>
                         <div>
-                          <p className="font-bold text-[var(--color-text-primary)]">Admin User (Backoffice)</p>
-                          <p className="text-[10px] text-[var(--color-text-secondary)]">admin@ledger.com • Admin Portal</p>
+                          <p className="font-bold text-[var(--color-text-primary)]">Super Admin</p>
+                          <p className="text-[10px] text-[var(--color-text-secondary)]">admin@ledger.com • Full Access</p>
                         </div>
                       </div>
-                    </button>
-
-                    <button
-                      type="button"
-                      onClick={() => {
-                        localStorage.setItem("ledger_user_email", "alex@ledger.com");
-                        setDropdownOpen(false);
-                        window.location.href = "/dashboard";
-                      }}
-                      className="w-full px-3 py-1.5 rounded-xl text-left hover:bg-[var(--color-surface-2)] text-[var(--color-text-primary)] flex items-center justify-between cursor-pointer"
-                    >
-                      <div className="flex items-center gap-2">
-                        <span>👤</span>
-                        <div>
-                          <p className="font-bold text-[var(--color-text-primary)]">Normal User 1 (Alex)</p>
-                          <p className="text-[10px] text-[var(--color-text-secondary)]">alex@ledger.com • EUR</p>
-                        </div>
-                      </div>
-                    </button>
-
-                    <button
-                      type="button"
-                      onClick={() => {
-                        localStorage.setItem("ledger_user_email", "demo@ledger.com");
-                        setDropdownOpen(false);
-                        window.location.href = "/dashboard";
-                      }}
-                      className="w-full px-3 py-1.5 rounded-xl text-left hover:bg-[var(--color-surface-2)] text-[var(--color-text-primary)] flex items-center justify-between cursor-pointer"
-                    >
-                      <div className="flex items-center gap-2">
-                        <span>👤</span>
-                        <div>
-                          <p className="font-bold text-[var(--color-text-primary)]">Normal User 2 (Demo/Sarah)</p>
-                          <p className="text-[10px] text-[var(--color-text-secondary)]">demo@ledger.com • GBP</p>
-                        </div>
-                      </div>
-                    </button>
+                    </div>
                   </div>
 
                   <Link

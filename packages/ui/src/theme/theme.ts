@@ -243,11 +243,12 @@ export const ledgerTheme: MantineThemeOverride = createTheme({
   // Maps theme semantic roles to our color ramp
   other: {
     // Used in CSS Modules via var(--mantine-other-*)
-    inkColor:      "#16150F",
-    paperColor:    "#FBFAF7",
+    inkColor:      "#0F172A",
+    paperColor:    "#F8FAFC",
     surfaceColor:  "#FFFFFF",
-    accentColor:   "#1D5E4A",
-    positiveColor: "#2F7D5E",
-    negativeColor: "#B4472C",
+    accentColor:   "#0F766E",
+    positiveColor: "#059669",
+    negativeColor: "#E11D48",
   },
 });
+
