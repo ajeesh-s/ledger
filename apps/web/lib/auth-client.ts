@@ -3,25 +3,17 @@
 
 import { createAuthClient } from "better-auth/react";
 
-function getApiBaseUrl(): string {
+function getAuthBaseUrl(): string {
+  // In the browser, always use window.location.origin.
+  // This ensures /api/auth/* goes through the Next.js rewrite proxy → API container.
+  // Never point directly at the internal Docker service URL from the browser.
   if (typeof window !== "undefined") {
-    const envUrl = process.env.NEXT_PUBLIC_API_URL;
-    const isLocalhost = window.location.hostname === "localhost" || window.location.hostname === "127.0.0.1";
-
-    // If NEXT_PUBLIC_API_URL is set to a real remote domain, use it
-    if (envUrl && (!envUrl.includes("localhost") || isLocalhost)) {
-      return envUrl;
-    }
-
-    // In production browser (calmcoins.com or non-localhost), return window.location.origin to use Next.js rewrites
-    if (!isLocalhost) {
-      return window.location.origin;
-    }
+    return window.location.origin;
   }
-
+  // Server-side rendering fallback (not used for auth calls)
   return process.env["NEXT_PUBLIC_API_URL"] ?? "http://localhost:4000";
 }
 
 export const authClient = createAuthClient({
-  baseURL: getApiBaseUrl(),
+  baseURL: getAuthBaseUrl(),
 });

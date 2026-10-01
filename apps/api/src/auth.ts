@@ -10,6 +10,7 @@ import { isNull } from "drizzle-orm";
 export const auth = betterAuth({
   secret: process.env["BETTER_AUTH_SECRET"] ?? "calmcoins_production_super_secret_auth_key_minimum_32_chars_long",
   baseURL: process.env["BETTER_AUTH_URL"] ?? "https://calmcoins.com",
+  basePath: "/api/auth",
   database: drizzleAdapter(db, {
     provider: "pg",
     schema: {
@@ -21,17 +22,31 @@ export const auth = betterAuth({
   }),
   trustedOrigins: [
     process.env["WEB_URL"] ?? "https://calmcoins.com",
-    "http://localhost:3000",
-    "http://localhost:3001",
-    "http://localhost:4000",
+    process.env["BETTER_AUTH_URL"] ?? "https://calmcoins.com",
     "https://calmcoins.com",
     "https://www.calmcoins.com",
     "http://calmcoins.com",
+    "http://www.calmcoins.com",
+    "http://localhost:3000",
+    "http://localhost:3001",
+    "http://localhost:4000",
+    "http://api:4000",
   ],
   emailAndPassword: {
     enabled: true,
     autoSignIn: true,
     minPasswordLength: 8,
+  },
+  advanced: {
+    crossSubDomainCookies: {
+      enabled: false,
+    },
+    useSecureCookies: process.env.NODE_ENV === "production",
+    defaultCookieAttributes: {
+      sameSite: "lax",
+      secure: process.env.NODE_ENV === "production",
+      httpOnly: true,
+    },
   },
   onAPIError: {
     onError(error, ctx) {
