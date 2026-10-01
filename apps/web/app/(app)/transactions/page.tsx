@@ -1194,14 +1194,26 @@ export default function TransactionsPage() {
               <Button
                 type="button"
                 variant={kind === "expense" ? "destructive" : "outline"}
-                onClick={() => setKind("expense")}
+                onClick={() => {
+                  setKind("expense");
+                  if (categoryId) {
+                    const selected = categories.find((c) => c.id === categoryId);
+                    if (selected && selected.kind !== "expense") setCategoryId("");
+                  }
+                }}
               >
                 Expense (−)
               </Button>
               <Button
                 type="button"
                 variant={kind === "income" ? "default" : "outline"}
-                onClick={() => setKind("income")}
+                onClick={() => {
+                  setKind("income");
+                  if (categoryId) {
+                    const selected = categories.find((c) => c.id === categoryId);
+                    if (selected && selected.kind !== "income") setCategoryId("");
+                  }
+                }}
               >
                 Income (+)
               </Button>
@@ -1230,17 +1242,14 @@ export default function TransactionsPage() {
             </div>
 
             <div className="space-y-1.5">
-              <label className="text-xs font-bold text-slate-700">Category ({kind})</label>
-              <Select value={categoryId} onValueChange={setCategoryId}>
-                <SelectTrigger>
-                  <SelectValue placeholder="Select Category" />
-                </SelectTrigger>
-                <SelectContent>
-                  {modalCategoryOptions.map((o) => (
-                    <SelectItem key={o.value} value={o.value}>{o.label}</SelectItem>
-                  ))}
-                </SelectContent>
-              </Select>
+              <label className="text-xs font-bold text-slate-700">Category & Subcategory ({kind})</label>
+              <CategorySelect
+                categories={categories}
+                value={categoryId}
+                onChange={setCategoryId}
+                kindFilter={kind}
+                placeholder={`Select ${kind === "expense" ? "Expense" : "Income"} Category...`}
+              />
             </div>
 
             <div className="space-y-1.5">

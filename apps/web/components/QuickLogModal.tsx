@@ -182,7 +182,13 @@ export function QuickLogModal({ open, onOpenChange, onSuccess }: QuickLogModalPr
             <div className="grid grid-cols-2 p-1 bg-[var(--color-surface-2)] border border-[var(--color-border)] rounded-2xl">
               <button
                 type="button"
-                onClick={() => setType("expense")}
+                onClick={() => {
+                  setType("expense");
+                  if (categoryId) {
+                    const selected = categories.find((c) => c.id === categoryId);
+                    if (selected && selected.kind !== "expense") setCategoryId("");
+                  }
+                }}
                 className={`py-2 rounded-xl text-xs font-bold transition-all cursor-pointer ${
                   type === "expense"
                     ? "bg-[var(--color-surface)] text-[var(--color-error)] shadow-xs"
@@ -193,7 +199,13 @@ export function QuickLogModal({ open, onOpenChange, onSuccess }: QuickLogModalPr
               </button>
               <button
                 type="button"
-                onClick={() => setType("income")}
+                onClick={() => {
+                  setType("income");
+                  if (categoryId) {
+                    const selected = categories.find((c) => c.id === categoryId);
+                    if (selected && selected.kind !== "income") setCategoryId("");
+                  }
+                }}
                 className={`py-2 rounded-xl text-xs font-bold transition-all cursor-pointer ${
                   type === "income"
                     ? "bg-[var(--color-surface)] text-[var(--color-success)] shadow-xs"
