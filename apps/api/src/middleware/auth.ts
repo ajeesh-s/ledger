@@ -11,6 +11,7 @@ export type AuthenticatedRequest = FastifyRequest & {
     email: string;
     name: string;
     role: "user" | "admin" | "super_admin";
+    baseCurrency?: string;
   };
   session: {
     id: string;
@@ -33,6 +34,7 @@ export async function requireAuth(req: FastifyRequest, reply: FastifyReply) {
             email: headerUser.email,
             name: headerUser.name,
             role: headerUser.role as "user" | "admin" | "super_admin",
+            baseCurrency: headerUser.baseCurrency,
           };
           (req as AuthenticatedRequest).session = {
             id: `session-${headerUser.id}`,
@@ -80,6 +82,7 @@ export async function requireAuth(req: FastifyRequest, reply: FastifyReply) {
           email: adminUser.email,
           name: adminUser.name,
           role: adminUser.role as "user" | "admin" | "super_admin",
+          baseCurrency: adminUser.baseCurrency,
         };
         (req as AuthenticatedRequest).session = {
           id: `session-${adminUser.id}`,

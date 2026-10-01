@@ -8,7 +8,7 @@ import { z } from "zod";
 
 const CreateAccountSchema = z.object({
   name: z.string().min(1).max(100),
-  currency: z.string().length(3).default("GBP"),
+  currency: z.string().length(3).optional(),
   sortOrder: z.number().int().optional(),
 });
 
@@ -36,17 +36,18 @@ export async function accountsRoutes(app: FastifyInstance) {
     return { data: userAccounts };
   });
 
-  // POST /v1/accounts — Create account label
+  // POST /v1/accounts — Create account label (inherits single baseCurrency)
   app.post("/", async (req, reply) => {
     const authReq = req as AuthenticatedRequest;
     const body = CreateAccountSchema.parse(req.body);
+    const accountCurrency = (body.currency || authReq.user.baseCurrency || "USD").toUpperCase();
 
     const [newAccount] = await db
       .insert(ledgerAccounts)
       .values({
         userId: authReq.user.id,
         name: body.name,
-        currency: body.currency.toUpperCase(),
+        currency: accountCurrency,
         sortOrder: body.sortOrder ?? 0,
       })
       .returning();

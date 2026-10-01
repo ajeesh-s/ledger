@@ -85,17 +85,17 @@ export function AppShellNavigation({ children }: { children: React.ReactNode }) 
 
   const navItems = isAdmin
     ? [
-        { label: "Backoffice Control", icon: ShieldAlert, href: "/admin" },
+        { label: "Backoffice Control", icon: ShieldAlert, href: "/admin", proOnly: false },
       ]
     : [
-        { label: "Dashboard", icon: LayoutDashboard, href: "/dashboard" },
-        { label: "Transactions", icon: Receipt, href: "/transactions" },
-        { label: "Budget", icon: PiggyBank, href: "/budget" },
-        { label: "Accounts", icon: Wallet, href: "/accounts" },
-        { label: "Debts", icon: TrendingDown, href: "/debts" },
-        { label: "Insights", icon: BarChart3, href: "/insights" },
-        { label: "Subs", icon: Repeat, href: "/subscriptions" },
-        { label: "Settings", icon: Settings, href: "/settings" },
+        { label: "Dashboard", icon: LayoutDashboard, href: "/dashboard", proOnly: false },
+        { label: "Transactions", icon: Receipt, href: "/transactions", proOnly: false },
+        { label: "Budget", icon: PiggyBank, href: "/budget", proOnly: false },
+        { label: "Accounts", icon: Wallet, href: "/accounts", proOnly: false },
+        { label: "Debts", icon: TrendingDown, href: "/debts", proOnly: true },
+        { label: "Insights", icon: BarChart3, href: "/insights", proOnly: true },
+        { label: "Subs", icon: Repeat, href: "/subscriptions", proOnly: true },
+        { label: "Settings", icon: Settings, href: "/settings", proOnly: false },
       ];
 
   const handleSignOut = async () => {
@@ -121,13 +121,14 @@ export function AppShellNavigation({ children }: { children: React.ReactNode }) 
             {navItems.map((item) => {
               const isActive = pathname === item.href;
               const IconComp = item.icon;
+              const isProItem = item.proOnly;
 
               return (
                 <Link key={item.href} href={item.href as any}>
                   <motion.div
                     whileHover={{ scale: 1.03 }}
                     whileTap={{ scale: 0.97 }}
-                    className={`relative px-3.5 py-1.5 rounded-full flex items-center gap-2 text-xs font-bold transition-colors cursor-pointer ${
+                    className={`relative px-3.5 py-1.5 rounded-full flex items-center gap-1.5 text-xs font-bold transition-colors cursor-pointer ${
                       isActive ? "text-[var(--color-on-primary)]" : "text-[var(--color-text-secondary)] hover:text-[var(--color-text-primary)]"
                     }`}
                   >
@@ -140,6 +141,11 @@ export function AppShellNavigation({ children }: { children: React.ReactNode }) 
                     )}
                     <IconComp className="w-4 h-4 relative z-10" />
                     <span className="relative z-10">{item.label}</span>
+                    {!isAdmin && isProItem && userPlan === "free" && (
+                      <span className="relative z-10 px-1 py-0.2 rounded bg-[var(--color-secondary)] text-[var(--color-on-primary)] text-[8px] font-black uppercase tracking-wider">
+                        PRO
+                      </span>
+                    )}
                   </motion.div>
                 </Link>
               );

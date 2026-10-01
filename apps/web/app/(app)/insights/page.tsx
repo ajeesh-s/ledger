@@ -9,16 +9,23 @@ import { Badge } from "@/components/ui/badge";
 import { Sparkles, AlertTriangle, TrendingUp, TrendingDown, RefreshCw, BarChart3, PieChart, ShieldCheck, Wallet } from "lucide-react";
 import { motion } from "framer-motion";
 import { useCurrency } from "@/lib/currency-context";
+import { ProLockBanner } from "@/components/ProLockBanner";
 
 export default function InsightsPage() {
   const { currency: userCurrency } = useCurrency();
   const [loading, setLoading] = useState(true);
+  const [userPlan, setUserPlan] = useState<"free" | "pro">("pro");
   const [insights, setInsights] = useState<any[]>([]);
   const [trends, setTrends] = useState<any | null>(null);
 
   const loadInsights = async () => {
     setLoading(true);
     try {
+      const meRes = await fetchApi<{ data: any }>("/v1/users/me").catch(() => null);
+      if (meRes?.data?.planTier) {
+        setUserPlan(meRes.data.planTier === "pro" ? "pro" : "free");
+      }
+
       const [res, trendsRes] = await Promise.all([
         fetchApi<{ data: any[] }>("/v1/insights"),
         fetchApi<{ data: any }>("/v1/insights/trends").catch(() => ({ data: null })),
@@ -42,6 +49,21 @@ export default function InsightsPage() {
 
   const categoryBreakdown = trends?.categoryBreakdown ?? [];
   const grandExpenseTotal = categoryBreakdown.reduce((sum: number, c: any) => sum + Number(c.totalMinor), 0);
+
+  if (!loading && userPlan === "free") {
+    return (
+      <ProLockBanner
+        title="Algorithmic Insights & Cashflow Analytics"
+        description="Predictive payday analytics, algorithmic overspending alerts, and real-time category expense breakdowns."
+        features={[
+          "Algorithmic Overspending Warnings",
+          "Visual Category Expense Breakdown",
+          "Payday Cycle Cashflow Projections",
+          "High-Velocity Spend Anomaly Detection",
+        ]}
+      />
+    );
+  }
 
   return (
     <div className="space-y-8">

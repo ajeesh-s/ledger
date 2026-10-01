@@ -16,10 +16,12 @@ import { Badge } from "@/components/ui/badge";
 import { Plus, Repeat, Trash2, Pencil, Calendar } from "lucide-react";
 import { motion } from "framer-motion";
 import { useCurrency } from "@/lib/currency-context";
+import { ProLockBanner } from "@/components/ProLockBanner";
 
 export default function SubscriptionsPage() {
   const { currency: userCurrency, symbol, formatMoney } = useCurrency();
   const [loading, setLoading] = useState(true);
+  const [userPlan, setUserPlan] = useState<"free" | "pro">("pro");
   const [subscriptions, setSubscriptions] = useState<any[]>([]);
 
   const [modalOpened, setModalOpened] = useState(false);
@@ -33,6 +35,11 @@ export default function SubscriptionsPage() {
   const loadSubscriptions = async () => {
     setLoading(true);
     try {
+      const meRes = await fetchApi<{ data: any }>("/v1/users/me").catch(() => null);
+      if (meRes?.data?.planTier) {
+        setUserPlan(meRes.data.planTier === "pro" ? "pro" : "free");
+      }
+
       const res = await fetchApi<{ data: any[] }>("/v1/subscriptions");
       setSubscriptions(res.data ?? []);
     } catch (err) {
@@ -163,6 +170,21 @@ export default function SubscriptionsPage() {
   const totalMonthlyCommitments = subscriptions
     .filter((s) => s.status === "active")
     .reduce((sum, s) => sum + Number(s.amountMinor) / 100, 0);
+
+  if (!loading && userPlan === "free") {
+    return (
+      <ProLockBanner
+        title="Recurring Subscriptions Tracker"
+        description="Track active memberships, auto-billing schedules, and log recurring subscription payments directly into your cashflow ledger."
+        features={[
+          "Unlimited Subscription & Membership Tracking",
+          "Automated Due Date Reminders & Alerts",
+          "1-Click 'Mark Paid' Ledger Outflow Logging",
+          "Monthly & Annual Commitment Analytics",
+        ]}
+      />
+    );
+  }
 
   return (
     <div className="space-y-8">

@@ -290,21 +290,12 @@ export default function AccountsPage() {
               />
             </div>
 
-            <div className="space-y-1.5">
-              <label className="text-xs font-bold text-slate-700">Currency</label>
-              <Select value={currency} onValueChange={setCurrency}>
-                <SelectTrigger>
-                  <SelectValue />
-                </SelectTrigger>
-                <SelectContent className="max-h-60">
-                  {STATIC_WORLD_CURRENCIES.map((c) => (
-                    <SelectItem key={c.code} value={c.code}>
-                      <span className="font-bold mr-2">{c.code}</span>
-                      <span className="text-slate-500">({c.symbol} - {c.name})</span>
-                    </SelectItem>
-                  ))}
-                </SelectContent>
-              </Select>
+            <div className="p-3 rounded-2xl bg-slate-100 dark:bg-slate-800 flex items-center justify-between">
+              <div>
+                <span className="text-[10px] font-bold uppercase tracking-wider text-slate-400">Primary System Currency</span>
+                <p className="text-xs font-bold text-slate-900 dark:text-white">Inherits your single account currency ({userCurrency || "GBP"})</p>
+              </div>
+              <Badge variant="outline" className="font-extrabold">{userCurrency || "GBP"}</Badge>
             </div>
 
             <div className="flex justify-end gap-2 pt-2">

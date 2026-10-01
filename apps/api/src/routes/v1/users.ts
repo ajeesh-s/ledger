@@ -1,7 +1,7 @@
 // apps/api/src/routes/v1/users.ts — User Profile & Preferences Settings API
 
 import type { FastifyInstance } from "fastify";
-import { db, users, userModules, subscriptions, eq, and } from "@ledger/db";
+import { db, users, userModules, subscriptions, ledgerAccounts, eq, and } from "@ledger/db";
 import { requireAuth, type AuthenticatedRequest } from "../../middleware/auth.js";
 import { z } from "zod";
 

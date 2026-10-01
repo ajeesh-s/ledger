@@ -15,10 +15,12 @@ import { Badge } from "@/components/ui/badge";
 import { Plus, Snowflake, Flame, Trash2, Pencil, CheckCircle2, TrendingDown } from "lucide-react";
 import { motion } from "framer-motion";
 import { useCurrency } from "@/lib/currency-context";
+import { ProLockBanner } from "@/components/ProLockBanner";
 
 export default function DebtsPage() {
   const { currency: userCurrency, symbol } = useCurrency();
   const [loading, setLoading] = useState(true);
+  const [userPlan, setUserPlan] = useState<"free" | "pro">("pro");
   const [debts, setDebts] = useState<any[]>([]);
   const [payoffPlans, setPayoffPlans] = useState<any | null>(null);
 
@@ -33,6 +35,11 @@ export default function DebtsPage() {
   const loadDebts = async () => {
     setLoading(true);
     try {
+      const meRes = await fetchApi<{ data: any }>("/v1/users/me").catch(() => null);
+      if (meRes?.data?.planTier) {
+        setUserPlan(meRes.data.planTier === "pro" ? "pro" : "free");
+      }
+
       const [debtsRes, payoffRes] = await Promise.all([
         fetchApi<{ data: any[] }>("/v1/debts"),
         fetchApi<{ data: any }>("/v1/debts/payoff-plan"),
@@ -190,6 +197,21 @@ export default function DebtsPage() {
   const currency = userCurrency || "GBP";
   const snowball = payoffPlans?.snowball;
   const avalanche = payoffPlans?.avalanche;
+
+  if (!loading && userPlan === "free") {
+    return (
+      <ProLockBanner
+        title="Debt Servicing & Payoff Planner"
+        description="Calculate Snowball vs Avalanche interest reduction schedules and manage active debt liabilities with automated 1-click ledger payments."
+        features={[
+          "Snowball Strategy (Smallest Balance First)",
+          "Avalanche Strategy (Highest Interest First)",
+          "Automated Interest Savings Calculation",
+          "1-Click Debt Payment Ledger Integration",
+        ]}
+      />
+    );
+  }
 
   return (
     <div className="space-y-8">
