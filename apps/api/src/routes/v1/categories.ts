@@ -2,7 +2,7 @@
 // Categories CRUD — system defaults as baseline + full user customization for category names and subcategories
 
 import type { FastifyInstance } from "fastify";
-import { db, categories, eq, or, and, isNull } from "@ledger/db";
+import { db, categories, transactions, userSubscriptions, budgetAllocations, budgetPeriods, eq, or, and, isNull } from "@ledger/db";
 import { STATIC_DEFAULT_CATEGORIES } from "@ledger/core";
 import { requireAuth, type AuthenticatedRequest } from "../../middleware/auth.js";
 import { z } from "zod";
@@ -59,15 +59,44 @@ export async function categoriesRoutes(app: FastifyInstance) {
       }
     }
 
-    // Add static fallback defaults if missing from DB and not suppressed
+    // Add static fallback defaults only if missing from DB (by id or by kind+name) and not suppressed.
+    // Without the name check every system category was returned twice (UUID row + legacy static id).
+    const dbDefaultNames = new Set(systemDefaultsInDb.map((c: any) => `${c.kind}:${c.name.toLowerCase()}`));
     for (const sc of STATIC_DEFAULT_CATEGORIES) {
       const nameKey = `${sc.kind}:${sc.name.toLowerCase()}`;
-      if (!resultCategoriesMap.has(sc.id) && !archivedIds.has(sc.id) && !archivedNames.has(nameKey)) {
+      if (
+        !resultCategoriesMap.has(sc.id) &&
+        !dbDefaultNames.has(nameKey) &&
+        !archivedIds.has(sc.id) &&
+        !archivedNames.has(nameKey)
+      ) {
         resultCategoriesMap.set(sc.id, {
           ...sc,
           isSystemDefault: true,
           isEditable: true,
         });
+      }
+    }
+
+    // New users get their own copy of every default (see auth.ts). Hide a default when the user has a
+    // copy with the same kind + name — unless the default is still referenced by their data, so nothing
+    // ends up with an invisible category.
+    const userNameKeys = new Set(activeUserCategories.map((c: any) => `${c.kind}:${c.name.toLowerCase()}`));
+    if (userNameKeys.size > 0) {
+      const [txRefs, subRefs, allocRefs] = await Promise.all([
+        db.selectDistinct({ id: transactions.categoryId }).from(transactions).where(eq(transactions.userId, authReq.user.id)),
+        db.selectDistinct({ id: userSubscriptions.categoryId }).from(userSubscriptions).where(eq(userSubscriptions.userId, authReq.user.id)),
+        db
+          .selectDistinct({ id: budgetAllocations.categoryId })
+          .from(budgetAllocations)
+          .innerJoin(budgetPeriods, eq(budgetAllocations.periodId, budgetPeriods.id))
+          .where(eq(budgetPeriods.userId, authReq.user.id)),
+      ]);
+      const referenced = new Set([...txRefs, ...subRefs, ...allocRefs].map((r: any) => r.id).filter(Boolean));
+      for (const [id, cat] of resultCategoriesMap) {
+        if (userNameKeys.has(`${cat.kind}:${cat.name.toLowerCase()}`) && !referenced.has(id)) {
+          resultCategoriesMap.delete(id);
+        }
       }
     }
 
@@ -141,7 +170,7 @@ export async function categoriesRoutes(app: FastifyInstance) {
     const [existingSystemCat] = await db
       .select()
       .from(categories)
-      .where(eq(categories.id, id))
+      .where(and(eq(categories.id, id), isNull(categories.userId)))
       .limit(1);
 
     const staticDefault = STATIC_DEFAULT_CATEGORIES.find((sc) => sc.id === id);
@@ -192,7 +221,7 @@ export async function categoriesRoutes(app: FastifyInstance) {
     const [existingSystemCat] = await db
       .select()
       .from(categories)
-      .where(eq(categories.id, id))
+      .where(and(eq(categories.id, id), isNull(categories.userId)))
       .limit(1);
 
     const staticDefault = STATIC_DEFAULT_CATEGORIES.find((sc) => sc.id === id);

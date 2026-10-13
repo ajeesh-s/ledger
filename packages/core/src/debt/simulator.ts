@@ -1,7 +1,20 @@
 // packages/core/src/debt/simulator.ts
+//
+// Month-by-month payoff simulation for Snowball / Avalanche / Custom strategies.
+//
+// Each month:
+//   1. Interest accrues on every open debt (unpaid interest is added to the balance).
+//   2. Every open debt receives its minimum payment (capped at what is owed).
+//   3. The rest of the monthly budget — the extra amount PLUS the minimums of debts that
+//      are already cleared ("rolled over") — goes to the focus debt chosen by the strategy,
+//      cascading to the next debt if the focus debt is cleared mid-month.
+//
+// The monthly budget is constant: sum of all starting minimums + extra. That is what makes
+// Snowball and Avalanche differ — earlier versions dropped the freed-up minimums and sent
+// the extra only to one debt, which understated both strategies.
 
 import type { Money } from "../money/money";
-import { add, fromMinorUnits, isZero, subtract, toMinorUnits, zero } from "../money/money";
+import { fromMinorUnits } from "../money/money";
 import type { DebtInput, Strategy } from "./strategies";
 import { orderByStrategy } from "./strategies";
 
@@ -22,6 +35,8 @@ export type DebtSimulationResult = {
   readonly totalInterestPaid: Money;
   readonly payoffMonths: number;
   readonly currency: string;
+  /** False when the debts are not cleared within `maxMonths` (payments don't outpace interest). */
+  readonly paidOff: boolean;
 };
 
 export function simulatePayoff(
@@ -32,91 +47,87 @@ export function simulatePayoff(
   customOrder?: string[],
   maxMonths = 600,
 ): DebtSimulationResult {
-  if (debts.length === 0) {
-    return { months: [], totalInterestPaid: zero(currency), payoffMonths: 0, currency };
+  const open = debts.filter((d) => d.balanceMinor > 0n);
+  if (open.length === 0) {
+    return { months: [], totalInterestPaid: fromMinorUnits(0n, currency), payoffMonths: 0, currency, paidOff: true };
   }
 
-  let balances = new Map(debts.map((d) => [d.id, d.balanceMinor]));
-  let totalInterest = zero(currency);
+  const extra = extraMinor > 0n ? extraMinor : 0n;
+  const monthlyBudget = open.reduce((s, d) => s + (d.minPaymentMinor > 0n ? d.minPaymentMinor : 0n), 0n) + extra;
+  // Focus order is fixed from the starting balances / APRs.
+  const order = orderByStrategy(open, strategy, customOrder);
+
+  const balances = new Map(open.map((d) => [d.id, d.balanceMinor]));
+  let totalInterestMinor = 0n;
   const months: DebtSimulationMonth[] = [];
+  let paidOff = false;
 
   for (let month = 1; month <= maxMonths; month++) {
-    const ordered = orderByStrategy(
-      debts.filter((d) => (balances.get(d.id) ?? 0n) > 0n),
-      strategy,
-      customOrder,
-    );
+    const paid = new Map<string, bigint>();
+    const interestOf = new Map<string, bigint>();
 
-    if (ordered.length === 0) break;
+    // 1. Interest
+    for (const d of open) {
+      const bal = balances.get(d.id) ?? 0n;
+      if (bal <= 0n) continue;
+      const interest = BigInt(Math.round(Number(bal) * (d.apr / 12 / 100)));
+      interestOf.set(d.id, interest);
+      balances.set(d.id, bal + interest);
+      totalInterestMinor += interest;
+    }
 
-    const monthPayments: DebtSimulationMonth["payments"] = [];
-    let monthTotal = zero(currency);
+    // 2. Minimums
+    let remaining = monthlyBudget;
+    for (const d of open) {
+      const bal = balances.get(d.id) ?? 0n;
+      if (bal <= 0n) continue;
+      const min = d.minPaymentMinor > 0n ? d.minPaymentMinor : 0n;
+      const pay = min < bal ? min : bal;
+      const capped = pay < remaining ? pay : remaining;
+      balances.set(d.id, bal - capped);
+      paid.set(d.id, capped);
+      remaining -= capped;
+    }
 
-    for (const debt of debts) {
-      const balance = balances.get(debt.id) ?? 0n;
-      if (balance <= 0n) continue;
+    // 3. Extra + rolled-over minimums go to the focus debt(s)
+    for (const d of order) {
+      if (remaining <= 0n) break;
+      const bal = balances.get(d.id) ?? 0n;
+      if (bal <= 0n) continue;
+      const pay = remaining < bal ? remaining : bal;
+      balances.set(d.id, bal - pay);
+      paid.set(d.id, (paid.get(d.id) ?? 0n) + pay);
+      remaining -= pay;
+    }
 
-      const monthlyRate = debt.apr / 12 / 100;
-      const interestMinor = BigInt(Math.round(Number(balance) * monthlyRate));
-      const interest = fromMinorUnits(interestMinor, currency);
-
-      const minPayment = fromMinorUnits(debt.minPaymentMinor, currency);
-      const balancePlusInterest = fromMinorUnits(balance + interestMinor, currency);
-      const payment = toMinorUnits(minPayment) >= toMinorUnits(balancePlusInterest)
-        ? balancePlusInterest
-        : minPayment;
-
-      const principalMinor = toMinorUnits(payment) - interestMinor;
-      const newBalance = balance - (principalMinor > 0n ? principalMinor : 0n);
-
-      balances.set(debt.id, newBalance < 0n ? 0n : newBalance);
-      totalInterest = add(totalInterest, interest);
-      monthTotal = add(monthTotal, payment);
-
-      monthPayments.push({
-        debtId: debt.id,
-        payment,
-        interest,
-        principal: fromMinorUnits(principalMinor > 0n ? principalMinor : 0n, currency),
-        balance: fromMinorUnits(newBalance < 0n ? 0n : newBalance, currency),
+    let monthTotal = 0n;
+    const payments: DebtSimulationMonth["payments"] = [];
+    for (const d of open) {
+      if (!interestOf.has(d.id)) continue;
+      const p = paid.get(d.id) ?? 0n;
+      const i = interestOf.get(d.id) ?? 0n;
+      monthTotal += p;
+      payments.push({
+        debtId: d.id,
+        payment: fromMinorUnits(p, currency),
+        interest: fromMinorUnits(i, currency),
+        principal: fromMinorUnits(p > i ? p - i : 0n, currency),
+        balance: fromMinorUnits(balances.get(d.id) ?? 0n, currency),
       });
     }
+    months.push({ month, payments, totalPaid: fromMinorUnits(monthTotal, currency) });
 
-    if (extraMinor > 0n) {
-      const focusDebt = ordered[0];
-      if (focusDebt) {
-        const remaining = balances.get(focusDebt.id) ?? 0n;
-        if (remaining > 0n) {
-          const extra = remaining < extraMinor ? remaining : extraMinor;
-          balances.set(focusDebt.id, remaining - extra);
-          monthTotal = add(monthTotal, fromMinorUnits(extra, currency));
-          const entry = monthPayments.find((p) => p.debtId === focusDebt.id);
-          if (entry) {
-            const idx = monthPayments.indexOf(entry);
-            monthPayments[idx] = {
-              ...entry,
-              payment: add(entry.payment, fromMinorUnits(extra, currency)),
-              principal: add(entry.principal, fromMinorUnits(extra, currency)),
-              balance: fromMinorUnits(
-                (balances.get(focusDebt.id) ?? 0n),
-                currency,
-              ),
-            };
-          }
-        }
-      }
+    if ([...balances.values()].every((b) => b <= 0n)) {
+      paidOff = true;
+      break;
     }
-
-    months.push({ month, payments: monthPayments, totalPaid: monthTotal });
-
-    const allPaid = [...balances.values()].every((b) => b <= 0n);
-    if (allPaid) break;
   }
 
   return {
     months,
-    totalInterestPaid: totalInterest,
+    totalInterestPaid: fromMinorUnits(totalInterestMinor, currency),
     payoffMonths: months.length,
     currency,
+    paidOff,
   };
 }

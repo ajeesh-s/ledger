@@ -1,33 +1,83 @@
 "use client";
 
-import { useEffect, useState, useMemo } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import Link from "next/link";
+import {
+  AlertTriangle,
+  CalendarDays,
+  ChevronRight,
+  Flame,
+  PiggyBank,
+  RefreshCw,
+  RotateCcw,
+  Sparkles,
+  Tags,
+  TrendingUp,
+  Wallet,
+} from "lucide-react";
 import { fetchApi } from "@/lib/api";
-import { format, fromMinorUnits } from "@ledger/core";
 import { toast } from "@/lib/toast";
+import { useCurrency } from "@/lib/currency-context";
+import { useLedgerRefresh } from "@/lib/use-ledger-refresh";
+import { cn } from "@/lib/utils";
 import { CategoryAvatar } from "@/components/CategoryAvatar";
-import { AmountInput } from "@/components/AmountInput";
-import { Card, CardHeader, CardTitle, CardDescription, CardContent } from "@/components/ui/card";
+import { Card } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Switch } from "@/components/ui/switch";
 import { Badge } from "@/components/ui/badge";
-import {
-  Calendar,
-  Save,
-  RefreshCw,
-  ShieldCheck,
-  PiggyBank,
-  AlertTriangle,
-  CheckCircle2,
-  TrendingUp,
-  TrendingDown,
-  Clock,
-  PieChart,
-  ArrowRight,
-  Info,
-  Sparkles,
-} from "lucide-react";
-import { motion, AnimatePresence } from "framer-motion";
-import { useCurrency } from "@/lib/currency-context";
+import { EmptyState, PageHeader, ProgressBar, SegmentedControl, Skeleton, StatCard, AnimatedValue } from "@/components/ui/kit";
+
+type Allocation = { amount: number; rollover: boolean };
+type AllocationMap = Record<string, Allocation>;
+type Filter = "all" | "budgeted" | "overspent";
+
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+const isUuid = (id: unknown) => typeof id === "string" && UUID_RE.test(id);
+
+/**
+ * /v1/categories can return the same system category several times (user copy with
+ * UUID, system copy with UUID, legacy copy with ids like "cat_exp_groceries").
+ * Collapse them by kind + parent name + name, preferring the copy that already has
+ * budget/spend data, then user-owned, then UUID ids. Returns the canonical list and
+ * an alias map (any duplicate id → canonical id) so spend/allocations still line up.
+ */
+function dedupeCategories(raw: any[], referenced: Set<string>) {
+  const byId = new Map(raw.map((c) => [c.id, c]));
+  const keyOf = (c: any) => {
+    const parent = c.parentId ? byId.get(c.parentId) : null;
+    return `${c.kind}|${(parent?.name ?? "").trim().toLowerCase()}|${String(c.name ?? "").trim().toLowerCase()}`;
+  };
+  const score = (c: any) => (referenced.has(c.id) ? 8 : 0) + (c.userId ? 4 : 0) + (isUuid(c.id) ? 2 : 0);
+  const groups = new Map<string, any[]>();
+  for (const c of raw) {
+    const k = keyOf(c);
+    groups.set(k, [...(groups.get(k) ?? []), c]);
+  }
+  const alias = new Map<string, string>();
+  const list: any[] = [];
+  for (const items of groups.values()) {
+    const best = [...items].sort((a, b) => score(b) - score(a))[0];
+    list.push(best);
+    for (const c of items) alias.set(c.id, best.id);
+  }
+  // Re-point parentIds at canonical parents.
+  return {
+    list: list.map((c) => (c.parentId ? { ...c, parentId: alias.get(c.parentId) ?? c.parentId } : c)),
+    alias,
+  };
+}
+
+function parseDate(d: string) {
+  return new Date(`${d}T00:00:00`);
+}
+
+function formatCycleDate(d: string, withYear = false) {
+  return parseDate(d).toLocaleDateString(undefined, {
+    day: "numeric",
+    month: "short",
+    ...(withYear ? { year: "numeric" } : {}),
+  });
+}
 
 export default function BudgetPage() {
   const { currency: userCurrency, formatMoney } = useCurrency();
@@ -36,11 +86,27 @@ export default function BudgetPage() {
 
   const [period, setPeriod] = useState<any | null>(null);
   const [categories, setCategories] = useState<any[]>([]);
-  const [allocationsMap, setAllocationsMap] = useState<Record<string, { amount: number; rollover: boolean }>>({});
+  const [allocationsMap, setAllocationsMap] = useState<AllocationMap>({});
+  const [savedMap, setSavedMap] = useState<AllocationMap>({});
   const [spentMap, setSpentMap] = useState<Record<string, number>>({});
   const [safeToSpendData, setSafeToSpendData] = useState<any | null>(null);
+  const [filter, setFilter] = useState<Filter>("all");
 
-  const loadBudget = async () => {
+  const dirty = useMemo(() => {
+    const ids = new Set([...Object.keys(allocationsMap), ...Object.keys(savedMap)]);
+    for (const id of ids) {
+      const a = allocationsMap[id];
+      const b = savedMap[id];
+      if ((a?.amount ?? 0) !== (b?.amount ?? 0) || (a?.rollover ?? false) !== (b?.rollover ?? false)) return true;
+    }
+    return false;
+  }, [allocationsMap, savedMap]);
+
+  // Keep unsaved edits when data refreshes in the background (e.g. Quick Log).
+  const dirtyRef = useRef(dirty);
+  dirtyRef.current = dirty;
+
+  const loadBudget = useCallback(async () => {
     setLoading(true);
     try {
       const [periodRes, catRes] = await Promise.all([
@@ -50,530 +116,695 @@ export default function BudgetPage() {
 
       const curPeriod = periodRes.data;
       setPeriod(curPeriod);
+      const rawExpense = (catRes.data ?? []).filter((c: any) => c.kind === "expense");
 
-      const userExpenseCategories = (catRes.data ?? []).filter((c: any) => c.kind === "expense");
-      setCategories(userExpenseCategories);
-
+      let allocRows: any[] = [];
+      let txRows: any[] = [];
       if (curPeriod?.id) {
         const [allocRes, stsRes, txRes] = await Promise.all([
           fetchApi<{ data: any[] }>(`/v1/budget/allocations?periodId=${curPeriod.id}`),
           fetchApi<{ data: any }>(`/v1/budget/safe-to-spend?periodId=${curPeriod.id}`),
-          fetchApi<{ data: any[] }>(`/v1/transactions?startDate=${curPeriod.startDate}&endDate=${curPeriod.endDate}&limit=2000`),
+          fetchApi<{ data: any[] }>(
+            `/v1/transactions?startDate=${curPeriod.startDate}&endDate=${curPeriod.endDate}&limit=5000`
+          ),
         ]);
-
-        const map: Record<string, { amount: number; rollover: boolean }> = {};
-        (allocRes.data ?? []).forEach((a: any) => {
-          map[a.categoryId] = {
-            amount: Number(a.amountMinor) / 100,
-            rollover: a.rollover ?? false,
-          };
-        });
-        setAllocationsMap(map);
+        allocRows = allocRes.data ?? [];
+        txRows = txRes.data ?? [];
         setSafeToSpendData(stsRes.data);
-
-        // Aggregate actual spent per expense category in this payday period
-        const sMap: Record<string, number> = {};
-        (txRes.data ?? []).forEach((tx: any) => {
-          const amtMinor = BigInt(tx.amountMinor ?? 0);
-          if (amtMinor < 0n && tx.categoryId) {
-            const absVal = Number(-amtMinor) / 100;
-            sMap[tx.categoryId] = (sMap[tx.categoryId] || 0) + absVal;
-          }
-        });
-        setSpentMap(sMap);
       }
-    } catch (err) {
+
+      const referenced = new Set<string>([
+        ...allocRows.map((a) => a.categoryId),
+        ...txRows.map((t) => t.categoryId).filter(Boolean),
+      ]);
+      const { list, alias } = dedupeCategories(rawExpense, referenced);
+      setCategories(list);
+      const canon = (id: string) => alias.get(id) ?? id;
+
+      const map: AllocationMap = {};
+      allocRows.forEach((a: any) => {
+        const id = canon(a.categoryId);
+        if (map[id] && id !== a.categoryId) return; // keep the canonical row's own value
+        map[id] = { amount: Number(a.amountMinor) / 100, rollover: a.rollover ?? false };
+      });
+      setSavedMap(map);
+      if (!dirtyRef.current) setAllocationsMap(map);
+
+      // Actual spending per expense category in this pay cycle
+      const sMap: Record<string, number> = {};
+      txRows.forEach((tx: any) => {
+        const amtMinor = BigInt(tx.amountMinor ?? 0);
+        if (amtMinor < 0n && tx.categoryId) {
+          const id = canon(tx.categoryId);
+          sMap[id] = (sMap[id] || 0) + Number(-amtMinor) / 100;
+        }
+      });
+      setSpentMap(sMap);
+    } catch (err: any) {
       console.error("Failed to load budget:", err);
+      toast.error("Couldn't load your budget", err?.message);
     } finally {
       setLoading(false);
     }
-  };
-
-  useEffect(() => {
-    loadBudget();
   }, []);
 
-  const handleAmountChange = (catId: string, val: number | string) => {
-    const num = Number(val) || 0;
+  useEffect(() => {
+    void loadBudget();
+  }, [loadBudget]);
+
+  useLedgerRefresh(loadBudget);
+
+  const setAmount = (catId: string, val: string) => {
+    const num = Math.max(0, Number(val) || 0);
     setAllocationsMap((prev) => ({
       ...prev,
-      [catId]: {
-        amount: num,
-        rollover: prev[catId]?.rollover ?? false,
-      },
+      [catId]: { amount: num, rollover: prev[catId]?.rollover ?? false },
     }));
   };
 
-  const handleRolloverToggle = (catId: string, checked: boolean) => {
+  const setRollover = (catId: string, checked: boolean) => {
     setAllocationsMap((prev) => ({
       ...prev,
-      [catId]: {
-        amount: prev[catId]?.amount ?? 0,
-        rollover: checked,
-      },
+      [catId]: { amount: prev[catId]?.amount ?? 0, rollover: checked },
     }));
   };
 
   const handleSaveAllocations = async () => {
     if (!period?.id) return;
     setSaving(true);
-
     try {
-      const allocArray = Object.entries(allocationsMap).map(([categoryId, { amount, rollover }]) => ({
-        categoryId,
-        amountMinor: Math.round(amount * 100).toString(),
-        rollover,
-      }));
+      // The API only accepts UUID category ids; legacy ids would reject the whole request.
+      const allocArray = Object.entries(allocationsMap)
+        .filter(([categoryId]) => isUuid(categoryId))
+        .map(([categoryId, { amount, rollover }]) => ({
+          categoryId,
+          amountMinor: Math.round(amount * 100).toString(),
+          rollover,
+        }));
 
       await fetchApi("/v1/budget/allocations", {
         method: "PUT",
-        body: JSON.stringify({
-          periodId: period.id,
-          allocations: allocArray,
-        }),
+        body: JSON.stringify({ periodId: period.id, allocations: allocArray }),
       });
 
-      toast.show({ title: "Allocations Saved", message: "Budget envelopes updated successfully", color: "teal" });
-      loadBudget();
+      toast.success("Budget saved", "Your envelopes are up to date.");
+      setSavedMap(allocationsMap);
+      dirtyRef.current = false;
+      void loadBudget();
     } catch (err: any) {
-      toast.show({ title: "Error", message: err.message, color: "red" });
+      toast.error("Couldn't save budget", err.message);
     } finally {
       setSaving(false);
     }
   };
 
-  // Calculations for executive budget metrics & health
-  const totalAllocated = useMemo(() => {
-    return Object.values(allocationsMap).reduce((sum, item) => sum + item.amount, 0);
-  }, [allocationsMap]);
-
-  const totalSpent = useMemo(() => {
-    return Object.values(spentMap).reduce((sum, val) => sum + val, 0);
-  }, [spentMap]);
-
-  const remainingBalance = totalAllocated - totalSpent;
-
-  // Compute category budget health & overbudget warnings
-  const categoryHealthList = useMemo(() => {
-    return categories.map((cat) => {
-      const allocated = allocationsMap[cat.id]?.amount ?? 0;
-      const spent = spentMap[cat.id] ?? 0;
-      const remaining = allocated - spent;
-      const pct = allocated > 0 ? Math.round((spent / allocated) * 100) : spent > 0 ? 100 : 0;
-      const isOver = spent > allocated && allocated > 0;
-      const overAmount = isOver ? spent - allocated : 0;
-
-      return {
-        cat,
-        allocated,
-        spent,
-        remaining,
-        pct,
-        isOver,
-        overAmount,
-      };
-    });
-  }, [categories, allocationsMap, spentMap]);
-
-  const overBudgetCategories = useMemo(() => {
-    return categoryHealthList.filter((item) => item.isOver);
-  }, [categoryHealthList]);
-
-  // Days remaining in payday period
-  const daysRemaining = useMemo(() => {
-    if (!period?.endDate) return null;
-    const today = new Date();
-    const end = new Date(period.endDate);
-    const diffTime = end.getTime() - today.getTime();
-    const diffDays = Math.ceil(diffTime / (1000 * 60 * 60 * 24));
-    return diffDays > 0 ? diffDays : 0;
-  }, [period]);
-
   const handleAutoFillAllocations = () => {
-    setAllocationsMap((prev) => {
-      const nextMap = { ...prev };
-      categories.forEach((cat) => {
-        const spent = spentMap[cat.id] ?? 0;
-        const currentVal = nextMap[cat.id]?.amount ?? 0;
-        const defaultSuggest = spent > 0 ? Math.ceil(spent * 1.1) : 100;
-        nextMap[cat.id] = {
-          amount: currentVal > 0 ? currentVal : defaultSuggest,
-          rollover: nextMap[cat.id]?.rollover ?? false,
-        };
-      });
-      return nextMap;
+    // Suggest 110% of what's been spent so far in each empty envelope. With no spending
+    // history at all, fall back to a flat starter amount. Suggestions never push the
+    // budget past what's left of this cycle's income after debt minimums.
+    const hasSpending = Object.values(spentMap).some((v) => v > 0);
+    const suggestions: Record<string, number> = {};
+    categories.forEach((cat) => {
+      if ((allocationsMap[cat.id]?.amount ?? 0) > 0) return;
+      const spent = spentMap[cat.id] ?? 0;
+      const suggestion = spent > 0 ? Math.ceil(spent * 1.1) : hasSpending ? 0 : 100;
+      if (suggestion > 0) suggestions[cat.id] = suggestion;
     });
-    toast.success("1-Click Auto-Fill Applied", "Populated envelope budgets based on spending.");
+
+    const suggestedTotal = Object.values(suggestions).reduce((sum, v) => sum + v, 0);
+    if (suggestedTotal === 0) {
+      toast.info("Nothing to suggest", "Every envelope with spending already has an amount.");
+      return;
+    }
+    const income = Number(safeToSpendData?.incomeMinor ?? 0) / 100;
+    const debt = Number(safeToSpendData?.debtReservedMinor ?? 0) / 100;
+    const alreadyAllocated = categories.reduce((sum, c) => sum + (allocationsMap[c.id]?.amount ?? 0), 0);
+    const available = Math.max(0, income - debt - alreadyAllocated);
+    const scale = income > 0 && suggestedTotal > available ? available / suggestedTotal : 1;
+
+    setAllocationsMap((prev) => {
+      const next = { ...prev };
+      for (const [id, amount] of Object.entries(suggestions)) {
+        const scaled = Math.floor(amount * scale);
+        if (scaled <= 0) continue;
+        next[id] = { amount: scaled, rollover: prev[id]?.rollover ?? false };
+      }
+      return next;
+    });
+    toast.success(
+      "Amounts suggested",
+      scale < 1
+        ? "Scaled to fit what's left of your income. Review and save when ready."
+        : "Based on your spending so far. Review and save when ready."
+    );
   };
 
   const handleClearAllAllocations = () => {
     setAllocationsMap((prev) => {
-      const nextMap: Record<string, { amount: number; rollover: boolean }> = {};
+      const next: AllocationMap = {};
       categories.forEach((cat) => {
-        nextMap[cat.id] = { amount: 0, rollover: prev[cat.id]?.rollover ?? false };
+        next[cat.id] = { amount: 0, rollover: prev[cat.id]?.rollover ?? false };
       });
-      return nextMap;
+      return next;
     });
-    toast.info("Allocations reset to zero");
+    toast.info("All envelopes set to zero", "Save to keep this change.");
   };
 
+  const discardChanges = () => setAllocationsMap(savedMap);
+
+  /* ── Derived numbers ───────────────────────────────────────────────── */
+
+  const currency = safeToSpendData?.currency || userCurrency || "GBP";
+  const money = (major: number) => formatMoney(Math.round(major * 100), currency);
+
+  const totalAllocated = useMemo(
+    () => categories.reduce((sum, c) => sum + (allocationsMap[c.id]?.amount ?? 0), 0),
+    [categories, allocationsMap]
+  );
+  const totalSpent = useMemo(() => Object.values(spentMap).reduce((sum, v) => sum + v, 0), [spentMap]);
+  const remainingBalance = totalAllocated - totalSpent;
+
+  const incomeMajor = Number(safeToSpendData?.incomeMinor ?? period?.incomeActualMinor ?? 0) / 100;
+  const debtMajor = Number(safeToSpendData?.debtReservedMinor ?? 0) / 100;
+  const leftToAllocate = incomeMajor - debtMajor - totalAllocated;
+
+  const rows = useMemo(
+    () =>
+      categories.map((cat) => {
+        const allocated = allocationsMap[cat.id]?.amount ?? 0;
+        const spent = spentMap[cat.id] ?? 0;
+        const remaining = allocated - spent;
+        const isOver = allocated > 0 && spent > allocated;
+        const unbudgeted = allocated === 0 && spent > 0;
+        return { cat, allocated, spent, remaining, isOver, unbudgeted };
+      }),
+    [categories, allocationsMap, spentMap]
+  );
+  const overspent = rows.filter((r) => r.isOver);
+  const hasAnyAllocation = Object.values(savedMap).some((a) => a.amount > 0);
+
+  // Group envelopes under their top-level category; overspent rows float to the top of each group.
+  const groups = useMemo(() => {
+    const visible = rows.filter((r) =>
+      filter === "overspent" ? r.isOver : filter === "budgeted" ? r.allocated > 0 || r.spent > 0 : true
+    );
+    const topLevel = categories.filter((c) => !c.parentId || !categories.some((p) => p.id === c.parentId));
+    return topLevel
+      .map((parent) => {
+        const items = visible
+          .filter((r) => r.cat.id === parent.id || r.cat.parentId === parent.id)
+          .sort((a, b) => {
+            if (a.isOver !== b.isOver) return a.isOver ? -1 : 1;
+            if (a.unbudgeted !== b.unbudgeted) return a.unbudgeted ? -1 : 1;
+            if (a.cat.id === parent.id) return -1;
+            if (b.cat.id === parent.id) return 1;
+            return String(a.cat.name).localeCompare(String(b.cat.name));
+          });
+        const allocated = items.reduce((s, r) => s + r.allocated, 0);
+        const spent = items.reduce((s, r) => s + r.spent, 0);
+        return { parent, items, allocated, spent };
+      })
+      .filter((g) => g.items.length > 0)
+      .sort((a, b) => {
+        const ao = a.items.some((r) => r.isOver);
+        const bo = b.items.some((r) => r.isOver);
+        if (ao !== bo) return ao ? -1 : 1;
+        return 0;
+      });
+  }, [rows, categories, filter]);
+
+  const daysRemaining = useMemo(() => {
+    if (!period?.endDate) return null;
+    const today = new Date();
+    today.setHours(0, 0, 0, 0);
+    const diff = Math.round((parseDate(period.endDate).getTime() - today.getTime()) / 86_400_000) + 1;
+    return Math.max(0, diff);
+  }, [period]);
+
+  const cycleProgress = useMemo(() => {
+    if (!period?.startDate || !period?.endDate) return 0;
+    const start = parseDate(period.startDate).getTime();
+    const end = parseDate(period.endDate).getTime() + 86_400_000;
+    return Math.max(0, Math.min(100, ((Date.now() - start) / (end - start)) * 100));
+  }, [period]);
+
+  const initialLoading = loading && !period;
+
   return (
-    <div className="space-y-6">
-      {/* Header */}
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-        <div>
-          <h1 className="text-3xl font-extrabold tracking-tight text-slate-900 dark:text-white">
-            Payday Budgeting Workspace
-          </h1>
-          <p className="text-sm font-medium text-slate-500 dark:text-slate-400 mt-1">
-            Plan allocations anchored around your monthly payday — real-time envelope tracking & balance analysis
-          </p>
-        </div>
+    <div className="space-y-6 pb-24 lg:space-y-8">
+      <PageHeader
+        title="Budget"
+        description="Give every bit of your pay a job this cycle, then track it as you spend."
+        actions={
+          <>
+            <Button variant="outline" onClick={handleAutoFillAllocations} disabled={categories.length === 0}>
+              <Sparkles />
+              Suggest amounts
+            </Button>
+            <Button
+              variant="ghost"
+              size="icon"
+              onClick={() => void loadBudget()}
+              aria-label="Refresh"
+              className="hidden sm:inline-flex"
+            >
+              <RefreshCw className={cn(loading && "animate-spin")} />
+            </Button>
+            <Button onClick={handleSaveAllocations} disabled={saving || !dirty}>
+              {saving ? "Saving…" : "Save budget"}
+            </Button>
+          </>
+        }
+      />
 
-        <div className="flex items-center gap-2 flex-wrap">
-          <Button
-            type="button"
-            variant="outline"
-            size="sm"
-            onClick={handleAutoFillAllocations}
-            className="bg-emerald-50 dark:bg-emerald-950/40 text-emerald-700 dark:text-emerald-300 border-emerald-200 dark:border-emerald-800 text-xs font-bold hover:bg-emerald-100 transition-all cursor-pointer"
-          >
-            <Sparkles className="w-3.5 h-3.5 mr-1 text-emerald-600 dark:text-emerald-400" />
-            <span>1-Click Auto-Fill</span>
-          </Button>
-
-          <Button
-            type="button"
-            variant="outline"
-            size="icon"
-            onClick={loadBudget}
-            className="bg-white dark:bg-slate-900 border-slate-200 dark:border-slate-800 text-slate-700 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-800"
-          >
-            <RefreshCw className={`w-4 h-4 ${loading ? "animate-spin" : ""}`} />
-          </Button>
-
-          <Button
-            type="button"
-            onClick={handleSaveAllocations}
-            disabled={saving}
-            className="bg-emerald-600 hover:bg-emerald-500 text-white font-bold cursor-pointer"
-          >
-            <Save className="w-4 h-4 mr-1.5" />
-            <span>{saving ? "Saving..." : "Save Allocations"}</span>
-          </Button>
-        </div>
-      </div>
-
-      {/* Payday Cycle Header Banner */}
-      <div className="p-6 rounded-2xl bg-gradient-to-r from-slate-900 via-emerald-950 to-slate-900 border border-emerald-500/20 text-white shadow-xl relative overflow-hidden">
-        <div className="flex flex-col md:flex-row md:items-center justify-between gap-6 relative z-10">
-          <div className="flex items-center gap-4">
-            <div className="p-3.5 rounded-2xl bg-white/10 backdrop-blur-xl border border-white/15 text-emerald-300">
-              <Calendar className="w-7 h-7" />
-            </div>
-            <div>
-              <div className="flex items-center gap-2">
-                <span className="text-[10px] font-black uppercase tracking-wider text-emerald-300 bg-emerald-500/20 px-2.5 py-0.5 rounded-full border border-emerald-400/30">
-                  Payday Anchored Budget
+      {/* ── Pay cycle hero ───────────────────────────────────────────── */}
+      <section data-tour="budget-cycle" className="hero-surface relative overflow-hidden rounded-3xl p-6 shadow-raised sm:p-8">
+        <div className="grid gap-8 lg:grid-cols-[1.1fr_1fr] lg:items-end">
+          <div>
+            <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-sm font-medium text-white/75">
+              <span className="flex items-center gap-2">
+                <CalendarDays className="size-4" />
+                {period?.startDate
+                  ? `${formatCycleDate(period.startDate)} – ${formatCycleDate(period.endDate, true)}`
+                  : "Current pay cycle"}
+              </span>
+              {daysRemaining !== null && (
+                <span className="rounded-full bg-white/15 px-2.5 py-0.5 text-xs text-white">
+                  {daysRemaining} {daysRemaining === 1 ? "day" : "days"} left
                 </span>
-                {daysRemaining !== null && (
-                  <span className="text-[10px] font-bold text-slate-300 flex items-center gap-1">
-                    <Clock className="w-3 h-3 text-emerald-400" />
-                    <span>{daysRemaining} {daysRemaining === 1 ? "day" : "days"} remaining</span>
-                  </span>
-                )}
+              )}
+            </div>
+            {initialLoading ? (
+              <div className="mt-3 h-12 w-56 animate-pulse rounded-xl bg-white/15" />
+            ) : (
+              <p className="num mt-2 text-[44px] font-semibold leading-none tracking-tight sm:text-6xl">
+                <AnimatedValue value={`${leftToAllocate < 0 ? "−" : ""}${money(Math.abs(leftToAllocate))}`} duration={1100} />
+              </p>
+            )}
+            <p className="mt-3 max-w-md text-sm text-white/70">
+              {leftToAllocate < 0
+                ? "Over-allocated. Your envelopes add up to more than this cycle's income after debt minimums."
+                : "Left to allocate after debt minimums and your envelopes."}
+            </p>
+            <div className="mt-5 max-w-md">
+              <div className="h-1.5 overflow-hidden rounded-full bg-white/15">
+                <div className="h-full rounded-full bg-white/80" style={{ width: `${cycleProgress}%` }} />
               </div>
-              <h2 className="text-2xl font-black text-white mt-1">
-                {period?.startDate ? `${period.startDate} — ${period.endDate}` : "Active Payday Cycle"}
-              </h2>
+              <p className="mt-1.5 text-xs text-white/60">{Math.round(cycleProgress)}% of the cycle has passed</p>
             </div>
           </div>
 
-          <div className="flex items-center gap-4">
-            <div className="text-right">
-              <span className="text-xs font-bold text-slate-300 uppercase tracking-wider block">Baseline Income</span>
-              <span className="text-xl font-black text-emerald-300">
-                {period?.incomeMinor
-                  ? format(fromMinorUnits(BigInt(period.incomeMinor), userCurrency))
-                  : formatMoney(420000)}
-              </span>
-            </div>
-            <div className="h-8 w-px bg-white/15" />
-            <div className="text-right">
-              <span className="text-xs font-bold text-slate-300 uppercase tracking-wider block">Total Allocated</span>
-              <span className="text-xl font-black text-white">
-                {formatMoney(Math.round(totalAllocated * 100))}
-              </span>
-            </div>
+          <div className="space-y-4 rounded-2xl bg-white/[0.08] p-4 ring-1 ring-white/10 backdrop-blur-sm sm:p-5">
+            <dl className="space-y-2.5 text-sm">
+              <HeroRow label="Income this cycle" value={money(incomeMajor)} />
+              <HeroRow label="Debt minimums" value={`− ${money(debtMajor)}`} />
+              <HeroRow label="Allocated to envelopes" value={`− ${money(totalAllocated)}`} />
+              <div className="border-t border-white/15 pt-2.5">
+                <HeroRow
+                  label="Left to allocate"
+                  value={`${leftToAllocate < 0 ? "− " : ""}${money(Math.abs(leftToAllocate))}`}
+                  strong
+                />
+              </div>
+            </dl>
+            {incomeMajor === 0 && !loading && (
+              <Link
+                href="/settings"
+                className="inline-flex items-center gap-1 text-xs font-medium text-white underline-offset-4 hover:underline"
+              >
+                Set your monthly income in Settings <ChevronRight className="size-3.5" />
+              </Link>
+            )}
           </div>
         </div>
+      </section>
+
+      {/* ── Key stats ───────────────────────────────────────────────── */}
+      <div className="grid grid-cols-2 gap-3 sm:gap-4 lg:grid-cols-4">
+        <StatCard
+          label="Income"
+          icon={TrendingUp}
+          tone="positive"
+          loading={initialLoading}
+          value={money(incomeMajor)}
+          hint="Monthly baseline"
+        />
+        <StatCard
+          label="Allocated"
+          icon={PiggyBank}
+          tone="primary"
+          loading={initialLoading}
+          value={money(totalAllocated)}
+          hint={`${rows.filter((r) => r.allocated > 0).length} of ${categories.length} envelopes`}
+        />
+        <StatCard
+          label="Spent"
+          icon={Flame}
+          tone="warning"
+          loading={initialLoading}
+          value={money(totalSpent)}
+          hint={totalAllocated > 0 ? `${Math.round((totalSpent / totalAllocated) * 100)}% of allocated` : "Nothing allocated yet"}
+        />
+        <StatCard
+          label={totalAllocated > 0 && remainingBalance < 0 ? "Overspent" : "Remaining"}
+          icon={Wallet}
+          tone={totalAllocated === 0 ? "neutral" : remainingBalance < 0 ? "negative" : "positive"}
+          colorValue={totalAllocated > 0 && remainingBalance < 0}
+          loading={initialLoading}
+          value={totalAllocated === 0 ? money(0) : `${remainingBalance < 0 ? "−" : ""}${money(Math.abs(remainingBalance))}`}
+          hint={totalAllocated === 0 ? "Allocate to start tracking" : "Left in your envelopes"}
+        />
       </div>
 
-      {/* Overbudget / Overlap Alert Banner */}
-      {overBudgetCategories.length > 0 && (
-        <motion.div
-          initial={{ opacity: 0, y: -10 }}
-          animate={{ opacity: 1, y: 0 }}
-          className="p-4 rounded-2xl bg-rose-500/10 border border-rose-500/30 text-rose-800 dark:text-rose-300 flex flex-col sm:flex-row sm:items-center justify-between gap-3 shadow-xs"
-        >
-          <div className="flex items-center gap-3">
-            <div className="p-2 rounded-xl bg-rose-500/20 text-rose-600 dark:text-rose-400 font-bold">
-              <AlertTriangle className="w-5 h-5" />
-            </div>
-            <div>
-              <p className="text-sm font-black">
-                ⚠️ Overbudget Overlap Alert ({overBudgetCategories.length} {overBudgetCategories.length === 1 ? "Envelope" : "Envelopes"})
-              </p>
-              <p className="text-xs font-medium text-rose-700 dark:text-rose-300 mt-0.5">
-                {overBudgetCategories.map((item) => `${item.cat.name} (+${formatMoney(Math.round(item.overAmount * 100))} overlap)`).join(", ")}. Reallocate envelope funds to balance your budget.
-              </p>
-            </div>
+      {/* ── Overspent alert ─────────────────────────────────────────── */}
+      {overspent.length > 0 && !initialLoading && (
+        <div className="flex items-start gap-3 rounded-2xl border border-negative/20 bg-negative-subtle p-4 text-sm">
+          <AlertTriangle className="mt-0.5 size-4 shrink-0 text-negative" />
+          <div className="min-w-0 flex-1">
+            <p className="font-medium text-fg">
+              {overspent.length} {overspent.length === 1 ? "envelope is" : "envelopes are"} overspent
+            </p>
+            <p className="mt-0.5 text-[13px] text-fg-2">
+              {overspent.map((r) => `${r.cat.name} (${money(r.spent - r.allocated)} over)`).join(" · ")}. Move money
+              from another envelope to cover it.
+            </p>
           </div>
-        </motion.div>
+          {filter !== "overspent" && (
+            <Button variant="outline" size="sm" className="shrink-0" onClick={() => setFilter("overspent")}>
+              Show
+            </Button>
+          )}
+        </div>
       )}
 
-      {/* Executive Summary Metrics Grid */}
-      <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-4">
-        {/* Card 1: Total Allocated Envelopes */}
-        <Card className="p-5 bg-white dark:bg-slate-900 border-slate-200 dark:border-slate-800 shadow-sm">
-          <div className="flex items-center justify-between">
-            <span className="text-xs font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400">Total Envelope Budget</span>
-            <PiggyBank className="w-4 h-4 text-emerald-500" />
+      {/* ── Envelopes ───────────────────────────────────────────────── */}
+      <section data-tour="budget-envelopes" className="space-y-4">
+        <div className="flex flex-col gap-3 sm:flex-row sm:items-end sm:justify-between">
+          <div>
+            <h2 className="text-[15px] font-semibold tracking-tight text-fg">Envelopes</h2>
+            <p className="mt-0.5 text-[13px] text-fg-2">Type an amount to allocate. Changes are saved together.</p>
           </div>
-          <div className="mt-3">
-            <p className="text-2xl lg:text-3xl font-black tracking-tight text-slate-900 dark:text-white">
-              {formatMoney(Math.round(totalAllocated * 100))}
-            </p>
-            <p className="text-xs font-medium text-slate-500 dark:text-slate-400 mt-1">
-              Planned across {categories.length} expense envelopes
-            </p>
+          <div className="flex flex-wrap items-center gap-2">
+            <SegmentedControl
+              value={filter}
+              onChange={setFilter}
+              layoutId="budget-filter"
+              options={[
+                { value: "all", label: "All" },
+                { value: "budgeted", label: "In use" },
+                { value: "overspent", label: `Overspent${overspent.length ? ` (${overspent.length})` : ""}` },
+              ]}
+            />
+            <Button
+              variant="ghost"
+              size="sm"
+              onClick={handleClearAllAllocations}
+              disabled={categories.length === 0 || totalAllocated === 0}
+            >
+              <RotateCcw />
+              Reset all
+            </Button>
           </div>
-        </Card>
+        </div>
 
-        {/* Card 2: Total Spent So Far */}
-        <Card className="p-5 bg-white dark:bg-slate-900 border-slate-200 dark:border-slate-800 shadow-sm">
-          <div className="flex items-center justify-between">
-            <span className="text-xs font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400">Spent in Current Cycle</span>
-            <TrendingUp className="w-4 h-4 text-amber-500" />
-          </div>
-          <div className="mt-3">
-            <p className="text-2xl lg:text-3xl font-black tracking-tight text-slate-900 dark:text-white">
-              {formatMoney(Math.round(totalSpent * 100))}
-            </p>
-            <p className="text-xs font-medium text-slate-500 dark:text-slate-400 mt-1">
-              {totalAllocated > 0 ? `${Math.round((totalSpent / totalAllocated) * 100)}% of total envelope budget used` : "No allocations set"}
-            </p>
-          </div>
-        </Card>
-
-        {/* Card 3: Remaining Envelope Balance */}
-        <Card className="p-5 bg-white dark:bg-slate-900 border-slate-200 dark:border-slate-800 shadow-sm">
-          <div className="flex items-center justify-between">
-            <span className="text-xs font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400">Remaining Balance</span>
-            <div className={`p-1.5 rounded-lg text-xs font-black ${remainingBalance >= 0 ? "bg-emerald-500/10 text-emerald-600 dark:text-emerald-400" : "bg-rose-500/10 text-rose-600 dark:text-rose-400"}`}>
-              {remainingBalance >= 0 ? "Available" : "Overbudget"}
-            </div>
-          </div>
-          <div className="mt-3">
-            <p className={`text-2xl lg:text-3xl font-black tracking-tight ${remainingBalance >= 0 ? "text-emerald-600 dark:text-emerald-400" : "text-rose-600 dark:text-rose-400"}`}>
-              {formatMoney(Math.round(remainingBalance * 100))}
-            </p>
-            <p className="text-xs font-medium text-slate-500 dark:text-slate-400 mt-1">
-              {remainingBalance >= 0 ? "Unspent cash remaining in envelopes" : "Total envelope deficit overlap"}
-            </p>
-          </div>
-        </Card>
-
-        {/* Card 4: Envelope Health Status */}
-        <Card className="p-5 bg-white dark:bg-slate-900 border-slate-200 dark:border-slate-800 shadow-sm">
-          <div className="flex items-center justify-between">
-            <span className="text-xs font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400">Envelope Health</span>
-            <CheckCircle2 className="w-4 h-4 text-emerald-500" />
-          </div>
-          <div className="mt-3">
-            <p className="text-2xl lg:text-3xl font-black tracking-tight text-slate-900 dark:text-white">
-              {categories.length - overBudgetCategories.length} / {categories.length}
-            </p>
-            <p className="text-xs font-medium text-slate-500 dark:text-slate-400 mt-1">
-              {overBudgetCategories.length === 0 ? "100% of envelopes within limit" : `${overBudgetCategories.length} envelope over budget limit`}
-            </p>
-          </div>
-        </Card>
-      </div>
-
-      {/* Main Content Grid */}
-      <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
-        {/* Allocations Table */}
-        <Card className="lg:col-span-8 bg-white dark:bg-slate-900 border-slate-200 dark:border-slate-800">
-          <CardHeader className="flex flex-row items-center justify-between border-b border-slate-100 dark:border-slate-800 pb-4">
-            <div>
-              <CardTitle className="text-lg font-black text-slate-900 dark:text-white">Envelope Allocations & Usage</CardTitle>
-              <CardDescription className="text-xs text-slate-500 dark:text-slate-400">
-                Track allocated budget, actual spent, and remaining balance for each category
-              </CardDescription>
-            </div>
-
-            <div className="text-right">
-              <span className="text-xs font-bold text-slate-400 block uppercase">Total Budgeted</span>
-              <span className="text-lg font-black text-emerald-600 dark:text-emerald-400">{formatMoney(Math.round(totalAllocated * 100))}</span>
-            </div>
-          </CardHeader>
-
-          <CardContent className="space-y-4 pt-4">
-            {loading ? (
-              <div className="py-12 text-center text-slate-400 text-sm">Loading envelope allocations & spending data...</div>
-            ) : categories.length === 0 ? (
-              <div className="py-12 text-center text-slate-400 text-sm">No expense categories set up.</div>
-            ) : (
-              categoryHealthList.map((item) => {
-                const { cat, allocated, spent, remaining, pct, isOver, overAmount } = item;
-                const currentVal = allocationsMap[cat.id]?.amount ?? 0;
-                const rolloverVal = allocationsMap[cat.id]?.rollover ?? false;
-
-                // Color tokens for usage progress
-                const barColor = isOver ? "#F43F5E" : pct >= 80 ? "#F59E0B" : "#10B981";
-
-                return (
-                  <motion.div
-                    key={cat.id}
-                    whileHover={{ scale: 1.003 }}
-                    className={`p-4 rounded-2xl border transition-all ${
-                      isOver
-                        ? "bg-rose-500/5 border-rose-500/30 dark:bg-rose-950/20"
-                        : "bg-slate-50 dark:bg-slate-800/60 border-slate-100 dark:border-slate-800"
-                    }`}
-                  >
-                    <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-                      {/* Left: Avatar & Category Info */}
-                      <div className="flex items-center gap-3">
-                        <CategoryAvatar iconKey={cat.iconKey} colour={cat.colour} size={40} radius="md" />
-                        <div>
-                          <div className="flex items-center gap-2">
-                            <h4 className="text-sm font-black text-slate-900 dark:text-white">{cat.name}</h4>
-                            {isOver && (
-                              <Badge variant="outline" className="text-[10px] font-bold bg-rose-500/10 text-rose-600 border-rose-500/30">
-                                ⚠️ Overby {formatMoney(Math.round(overAmount * 100))}
-                              </Badge>
-                            )}
-                          </div>
-                          <div className="flex items-center gap-2 text-xs font-semibold text-slate-500 dark:text-slate-400 mt-0.5">
-                            <span>Spent: <strong className="text-slate-900 dark:text-white">{formatMoney(Math.round(spent * 100))}</strong></span>
-                            <span>•</span>
-                            <span>
-                              Bal:{" "}
-                              <strong className={remaining >= 0 ? "text-emerald-600 dark:text-emerald-400" : "text-rose-600 dark:text-rose-400"}>
-                                {remaining >= 0 ? formatMoney(Math.round(remaining * 100)) : `-${formatMoney(Math.round(Math.abs(remaining) * 100))}`}
-                              </strong>
-                            </span>
-                          </div>
-                        </div>
-                      </div>
-
-                      {/* Right: Allocation Input & Rollover Toggle */}
-                      <div className="flex items-center gap-4 self-end sm:self-auto">
-                        <div className="w-36">
-                          <AmountInput
-                            size="xs"
-                            value={currentVal}
-                            onChange={(val) => handleAmountChange(cat.id, val)}
-                          />
-                        </div>
-
-                        <div className="flex items-center gap-2">
-                          <span className="text-xs font-bold text-slate-500 dark:text-slate-400">Rollover</span>
-                          <Switch
-                            checked={rolloverVal}
-                            onCheckedChange={(checked) => handleRolloverToggle(cat.id, checked)}
-                          />
-                        </div>
-                      </div>
-                    </div>
-
-                    {/* Usage Progress Bar & Visual Indicator */}
-                    <div className="mt-3 pt-3 border-t border-slate-200/50 dark:border-slate-700/50 space-y-1.5">
-                      <div className="flex items-center justify-between text-[11px] font-bold">
-                        <span className="text-slate-500 dark:text-slate-400">
-                          Usage: {formatMoney(Math.round(spent * 100))} of {formatMoney(Math.round(allocated * 100))}
-                        </span>
-                        <span style={{ color: barColor }}>
-                          {pct}% {isOver ? "(OVER BUDGET)" : pct >= 80 ? "(Near Limit)" : "(On Track)"}
-                        </span>
-                      </div>
-
-                      <div className="h-2 w-full rounded-full bg-slate-200 dark:bg-slate-700 overflow-hidden">
-                        <div
-                          style={{ width: `${Math.min(pct, 100)}%`, backgroundColor: barColor }}
-                          className="h-full rounded-full transition-all duration-300"
-                        />
-                      </div>
-                    </div>
-                  </motion.div>
-                );
-              })
-            )}
-          </CardContent>
-        </Card>
-
-        {/* Safe To Spend Side Impact & Payday Rules */}
-        <div className="lg:col-span-4 space-y-6">
-          <Card className="bg-white dark:bg-slate-900 border-slate-200 dark:border-slate-800">
-            <CardHeader>
-              <div className="flex items-center gap-2">
-                <ShieldCheck className="w-5 h-5 text-emerald-600 dark:text-emerald-400" />
-                <CardTitle className="text-base font-black text-slate-900 dark:text-white">Safe-To-Spend Impact</CardTitle>
-              </div>
-              <CardDescription className="text-xs text-slate-500 dark:text-slate-400">
-                Live impact of current envelope allocations on discretionary cash
-              </CardDescription>
-            </CardHeader>
-
-            <CardContent className="space-y-4">
-              {safeToSpendData && (
-                <div className="space-y-3 text-xs">
-                  <div className="flex justify-between items-center">
-                    <span className="text-slate-500 dark:text-slate-400 font-medium">Baseline Monthly Income</span>
-                    <span className="font-bold text-slate-900 dark:text-white">
-                      {format(fromMinorUnits(BigInt(safeToSpendData.incomeMinor), safeToSpendData.currency))}
-                    </span>
-                  </div>
-
-                  <div className="flex justify-between items-center">
-                    <span className="text-slate-500 dark:text-slate-400 font-medium">Debt Servicing Reserved</span>
-                    <span className="font-bold text-rose-600 dark:text-rose-400">
-                      − {format(fromMinorUnits(BigInt(safeToSpendData.debtReservedMinor), safeToSpendData.currency))}
-                    </span>
-                  </div>
-
-                  <div className="flex justify-between items-center">
-                    <span className="text-slate-500 dark:text-slate-400 font-medium">Allocated Envelopes</span>
-                    <span className="font-bold text-amber-600 dark:text-amber-400">
-                      − {formatMoney(Math.round(totalAllocated * 100))}
-                    </span>
-                  </div>
-
-                  <div className="pt-3 border-t border-slate-100 dark:border-slate-800 flex justify-between items-center">
-                    <span className="text-sm font-extrabold text-slate-900 dark:text-white">Safe to Spend Power</span>
-                    <span className="text-xl font-black text-emerald-600 dark:text-emerald-400">
-                      {format(fromMinorUnits(BigInt(safeToSpendData.safeToSpendMinor), safeToSpendData.currency))}
-                    </span>
-                  </div>
+        {initialLoading ? (
+          <Card className="space-y-5">
+            {Array.from({ length: 5 }).map((_, i) => (
+              <div key={i} className="flex items-center gap-3">
+                <Skeleton className="size-10 rounded-xl" />
+                <div className="flex-1 space-y-2">
+                  <Skeleton className="h-4 w-40" />
+                  <Skeleton className="h-1.5" />
                 </div>
-              )}
-            </CardContent>
+                <Skeleton className="h-10 w-28" />
+              </div>
+            ))}
           </Card>
+        ) : categories.length === 0 ? (
+          <Card>
+            <EmptyState
+              icon={Tags}
+              title="No expense categories yet"
+              description="Envelopes are built from your expense categories. Add a few to start budgeting."
+              action={
+                <Button asChild>
+                  <Link href="/settings">Set up categories in Settings</Link>
+                </Button>
+              }
+            />
+          </Card>
+        ) : (
+          <>
+            {!hasAnyAllocation && !dirty && (
+              <Card className="border-dashed">
+                <EmptyState
+                  icon={PiggyBank}
+                  className="py-8"
+                  title="Start allocating your pay"
+                  description={
+                    incomeMajor > 0
+                      ? `You have ${money(Math.max(0, incomeMajor - debtMajor))} to share out this cycle. Set an amount for each envelope below, or let us suggest some.`
+                      : "Set an amount for each envelope below, or let us suggest some from your spending."
+                  }
+                  action={
+                    <Button onClick={handleAutoFillAllocations}>
+                      <Sparkles />
+                      Suggest amounts
+                    </Button>
+                  }
+                />
+              </Card>
+            )}
 
-          {/* Envelope Budgeting Methodology Card */}
-          <Card className="p-5 bg-emerald-500/5 border-emerald-500/20 text-slate-800 dark:text-slate-200">
-            <div className="flex items-center gap-2 mb-2 text-emerald-600 dark:text-emerald-400 font-extrabold text-xs uppercase tracking-wider">
-              <Info className="w-4 h-4" />
-              <span>Payday Budgeting Methodology</span>
+            {groups.length === 0 ? (
+              <Card>
+                <EmptyState
+                  icon={filter === "overspent" ? Sparkles : PiggyBank}
+                  title={filter === "overspent" ? "Nothing overspent" : "No envelopes in use yet"}
+                  description={
+                    filter === "overspent"
+                      ? "Every envelope is within its allocation. Nice."
+                      : "Allocate an amount to an envelope and it will show here."
+                  }
+                  action={
+                    <Button variant="outline" onClick={() => setFilter("all")}>
+                      Show all envelopes
+                    </Button>
+                  }
+                />
+              </Card>
+            ) : (
+              groups.map((g) => (
+                <Card key={g.parent.id} className="p-0 sm:p-0">
+                  <div className="flex items-center justify-between gap-3 border-b border-line px-4 py-3 sm:px-5">
+                    <h3 className="truncate text-sm font-semibold text-fg">{g.parent.name}</h3>
+                    <span className="num shrink-0 text-xs text-fg-3">
+                      {money(g.spent)} of {money(g.allocated)}
+                    </span>
+                  </div>
+                  <ul className="stagger divide-y divide-line">
+                    {g.items.map((r) => (
+                      <EnvelopeRow
+                        key={r.cat.id}
+                        cat={r.cat}
+                        allocated={r.allocated}
+                        spent={r.spent}
+                        remaining={r.remaining}
+                        isOver={r.isOver}
+                        unbudgeted={r.unbudgeted}
+                        rollover={allocationsMap[r.cat.id]?.rollover ?? false}
+                        symbolCurrency={currency}
+                        money={money}
+                        onAmount={(v) => setAmount(r.cat.id, v)}
+                        onRollover={(v) => setRollover(r.cat.id, v)}
+                      />
+                    ))}
+                  </ul>
+                </Card>
+              ))
+            )}
+          </>
+        )}
+      </section>
+
+      {/* ── Unsaved changes bar ─────────────────────────────────────── */}
+      {dirty && (
+        <div className="fixed inset-x-4 bottom-[calc(5rem+env(safe-area-inset-bottom))] z-40 mx-auto max-w-xl lg:bottom-6 lg:left-64">
+          <div className="flex items-center gap-3 rounded-2xl border border-line bg-surface p-3 pl-4 shadow-overlay">
+            <div className="min-w-0 flex-1">
+              <p className="text-sm font-medium text-fg">Unsaved changes</p>
+              <p className="num truncate text-xs text-fg-3">
+                {leftToAllocate < 0 ? "Over-allocated by " : "Left to allocate: "}
+                {money(Math.abs(leftToAllocate))}
+              </p>
             </div>
-            <p className="text-xs leading-relaxed font-medium text-slate-600 dark:text-slate-400">
-              Money is allocated to zero out remaining unassigned cash every payday. If an envelope is overbudget, adjust other categories to keep your <strong>Safe-To-Spend</strong> cash strictly positive.
-            </p>
-          </Card>
+            <Button variant="ghost" size="sm" onClick={discardChanges} disabled={saving}>
+              Discard
+            </Button>
+            <Button size="sm" onClick={handleSaveAllocations} disabled={saving}>
+              {saving ? "Saving…" : "Save"}
+            </Button>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}
+
+function EnvelopeRow({
+  cat,
+  allocated,
+  spent,
+  remaining,
+  isOver,
+  unbudgeted,
+  rollover,
+  symbolCurrency,
+  money,
+  onAmount,
+  onRollover,
+}: {
+  cat: any;
+  allocated: number;
+  spent: number;
+  remaining: number;
+  isOver: boolean;
+  unbudgeted: boolean;
+  rollover: boolean;
+  symbolCurrency: string;
+  money: (major: number) => string;
+  onAmount: (v: string) => void;
+  onRollover: (v: boolean) => void;
+}) {
+  const inputId = `alloc-${cat.id}`;
+  const symbol = useMemo(() => {
+    try {
+      return (
+        new Intl.NumberFormat("en-GB", { style: "currency", currency: symbolCurrency })
+          .formatToParts(0)
+          .find((p) => p.type === "currency")?.value ?? ""
+      );
+    } catch {
+      return "";
+    }
+  }, [symbolCurrency]);
+
+  const status = isOver
+    ? { text: "overspent", cls: "text-negative" }
+    : unbudgeted
+      ? { text: "not budgeted", cls: "text-warning" }
+      : { text: "left", cls: "text-fg-3" };
+
+  const barProps = unbudgeted
+    ? { value: spent, max: spent, tone: "warning" as const }
+    : { value: spent, max: allocated };
+
+  const remainingEl = (
+    <div className="shrink-0 text-right sm:w-24">
+      <p
+        className={cn(
+          "num text-sm font-medium",
+          isOver ? "text-negative" : unbudgeted ? "text-warning" : remaining > 0 ? "text-fg" : "text-fg-3"
+        )}
+      >
+        {remaining < 0 && !unbudgeted ? "−" : ""}
+        {money(Math.abs(remaining))}
+      </p>
+      <p className={cn("text-xs", status.cls)}>{status.text}</p>
+    </div>
+  );
+
+  return (
+    <li className={cn("px-4 py-3.5 sm:px-5", isOver && "bg-negative-subtle/40")}>
+      <div className="flex items-center gap-3 sm:gap-4">
+        <CategoryAvatar iconKey={cat.iconKey} colour={cat.colour} size={40} radius="md" />
+
+        <div className="min-w-0 flex-1">
+          <div className="flex items-center gap-2">
+            <p className="truncate text-sm font-medium text-fg">{cat.name}</p>
+            {isOver && (
+              <Badge variant="destructive" className="shrink-0 text-[11px]">
+                Overspent
+              </Badge>
+            )}
+          </div>
+          <p className="num mt-0.5 text-xs text-fg-3">
+            <span className="text-fg-2">{money(spent)}</span> of {money(allocated)}
+          </p>
+          <ProgressBar
+            {...barProps}
+            className="mt-2 hidden sm:block"
+          />
+        </div>
+
+        {remainingEl}
+
+        <div className="hidden items-center gap-4 sm:flex">
+          <RolloverToggle cat={cat} rollover={rollover} onRollover={onRollover} />
+          <AmountField id={inputId} cat={cat} symbol={symbol} allocated={allocated} onAmount={onAmount} />
         </div>
       </div>
+
+      <div className="mt-3 space-y-3 sm:hidden">
+        <ProgressBar {...barProps} />
+        <div className="flex items-center justify-between gap-4">
+          <RolloverToggle cat={cat} rollover={rollover} onRollover={onRollover} />
+          <AmountField id={`${inputId}-m`} cat={cat} symbol={symbol} allocated={allocated} onAmount={onAmount} />
+        </div>
+      </div>
+    </li>
+  );
+}
+
+function RolloverToggle({ cat, rollover, onRollover }: { cat: any; rollover: boolean; onRollover: (v: boolean) => void }) {
+  return (
+    <label className="flex items-center gap-2 text-xs text-fg-2">
+      <Switch checked={rollover} onCheckedChange={onRollover} aria-label={`Roll over unspent ${cat.name} to next cycle`} />
+      Roll over
+    </label>
+  );
+}
+
+function AmountField({
+  id,
+  cat,
+  symbol,
+  allocated,
+  onAmount,
+}: {
+  id: string;
+  cat: any;
+  symbol: string;
+  allocated: number;
+  onAmount: (v: string) => void;
+}) {
+  return (
+    <div className="relative w-32">
+      <label htmlFor={id} className="sr-only">
+        Allocation for {cat.name}
+      </label>
+      <span className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-sm text-fg-3">{symbol}</span>
+      <input
+        id={id}
+        type="number"
+        inputMode="decimal"
+        min={0}
+        step="0.01"
+        placeholder="0"
+        value={allocated === 0 ? "" : allocated}
+        onFocus={(e) => e.target.select()}
+        onChange={(e) => onAmount(e.target.value)}
+        className="num h-10 w-full rounded-xl border border-line bg-surface pl-7 pr-3 text-right text-sm text-fg shadow-card transition-[border-color,box-shadow] placeholder:text-fg-3 hover:border-line-strong focus:border-accent focus:outline-none focus:ring-4 focus:ring-accent/15 [appearance:textfield] [&::-webkit-inner-spin-button]:appearance-none [&::-webkit-outer-spin-button]:appearance-none"
+      />
+    </div>
+  );
+}
+
+function HeroRow({ label, value, strong }: { label: string; value: string; strong?: boolean }) {
+  return (
+    <div className="flex items-center justify-between gap-4">
+      <dt className="text-white/70">{label}</dt>
+      <dd className={cn("num", strong ? "font-semibold text-white" : "text-white/90")}>{value}</dd>
     </div>
   );
 }

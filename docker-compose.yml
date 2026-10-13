@@ -32,6 +32,8 @@ services:
       BETTER_AUTH_SECRET: ${BETTER_AUTH_SECRET:-default_super_secret_auth_key_replace_in_production_64char_hex}
       BETTER_AUTH_URL: ${BETTER_AUTH_URL:-https://calmcoins.com}
       WEB_URL: ${WEB_URL:-https://calmcoins.com}
+      SUPERADMIN_EMAIL: ${SUPERADMIN_EMAIL:-admin@ledger.com}
+      SUPERADMIN_PASSWORD: ${SUPERADMIN_PASSWORD:-}
     depends_on:
       db:
         condition: service_healthy
@@ -43,6 +45,7 @@ services:
       dockerfile: Dockerfile.web
       args:
         NEXT_PUBLIC_API_URL: ${NEXT_PUBLIC_API_URL:-http://api:4000}
+        NEXT_PUBLIC_DONATE_URL: ${NEXT_PUBLIC_DONATE_URL:-}
     restart: always
     ports:
       - "3000:3000"

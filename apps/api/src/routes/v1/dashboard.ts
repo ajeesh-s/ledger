@@ -36,32 +36,37 @@ export async function dashboardRoutes(app: FastifyInstance) {
     const currency = userRecord?.baseCurrency ?? "GBP";
     const anchorDay = userRecord?.paydayAnchorDay ?? 1;
 
-    // Calculate Date Range based on timeframe
+    // Calculate the date range (inclusive, as local calendar dates) for the timeframe.
+    // Never mutate `now` — earlier code did `now.setDate()` for "this_week", which also
+    // moved the end date back to Monday.
     const now = new Date();
+    const today = new Date(now.getFullYear(), now.getMonth(), now.getDate());
     let startDate: Date;
-    let endDate: Date = now;
+    let endDate: Date = today;
 
     if (timeframe === "today") {
-      startDate = new Date(now.getFullYear(), now.getMonth(), now.getDate());
+      startDate = today;
     } else if (timeframe === "this_week") {
-      const day = now.getDay();
-      const diff = now.getDate() - day + (day === 0 ? -6 : 1);
-      startDate = new Date(now.setDate(diff));
+      const day = today.getDay();
+      const sinceMonday = day === 0 ? 6 : day - 1;
+      startDate = new Date(today.getFullYear(), today.getMonth(), today.getDate() - sinceMonday);
     } else if (timeframe === "payday_cycle") {
-      const curPeriod = generatePeriod(anchorDay, now);
-      startDate = curPeriod.start;
-      endDate = curPeriod.end;
-    } else if (timeframe === "custom" && query.startDate && query.endDate) {
-      startDate = new Date(query.startDate);
-      endDate = new Date(query.endDate);
+      // generatePeriod returns UTC-midnight dates; convert to local calendar dates.
+      const curPeriod = generatePeriod(anchorDay, utcToday(today));
+      startDate = utcToLocal(curPeriod.start);
+      endDate = utcToLocal(curPeriod.end);
+    } else if (timeframe === "custom" && isYmd(query.startDate) && isYmd(query.endDate)) {
+      startDate = parseYmd(query.startDate);
+      endDate = parseYmd(query.endDate);
+      if (endDate < startDate) [startDate, endDate] = [endDate, startDate];
     } else {
       // Default: this_month
-      startDate = new Date(now.getFullYear(), now.getMonth(), 1);
+      startDate = new Date(today.getFullYear(), today.getMonth(), 1);
     }
 
-    const startStr = startDate.toISOString().split("T")[0]!;
-    const endStr = endDate.toISOString().split("T")[0]!;
-    const todayStr = new Date().toISOString().split("T")[0]!;
+    const startStr = ymd(startDate);
+    const endStr = ymd(endDate);
+    const todayStr = ymd(today);
 
     // Fetch transactions in timeframe
     const periodTx = await db
@@ -94,11 +99,6 @@ export async function dashboardRoutes(app: FastifyInstance) {
 
     for (const tx of periodTx) {
       const amt = BigInt(tx.amountMinor);
-      if (tx.occurredOn === todayStr && amt < 0n) {
-        todaySpentMinor += -amt;
-        todayTxCount++;
-      }
-
       if (amt > 0n) {
         periodIncomeMinor += amt;
       } else {
@@ -115,12 +115,29 @@ export async function dashboardRoutes(app: FastifyInstance) {
       }
     }
 
+    // "Spent today" is always about today, whatever window is selected.
+    const todayTx = await db
+      .select({ amountMinor: transactions.amountMinor })
+      .from(transactions)
+      .where(and(eq(transactions.userId, userId), eq(transactions.occurredOn, todayStr)));
+    for (const tx of todayTx) {
+      const amt = BigInt(tx.amountMinor);
+      if (amt < 0n) {
+        todaySpentMinor += -amt;
+        todayTxCount++;
+      }
+    }
+
     const netCashflowMinor = periodIncomeMinor - periodExpenseMinor;
     const netCashflowPercentage =
       periodIncomeMinor > 0n ? Math.round(Number((netCashflowMinor * 100n) / periodIncomeMinor)) : 0;
 
-    const diffDays = Math.max(1, Math.ceil((endDate.getTime() - startDate.getTime()) / (1000 * 60 * 60 * 24)));
-    const dailyBurnRateMinor = (periodExpenseMinor / BigInt(diffDays)).toString();
+    // Days in the window (inclusive). Burn rate uses only the days that have elapsed so far,
+    // so a pay cycle that runs into the future isn't diluted by days that haven't happened.
+    const dayCount = (a: Date, b: Date) => Math.round((b.getTime() - a.getTime()) / 86_400_000) + 1;
+    const diffDays = Math.max(1, dayCount(startDate, endDate));
+    const elapsedDays = Math.max(1, Math.min(diffDays, dayCount(startDate, today)));
+    const dailyBurnRateMinor = (periodExpenseMinor / BigInt(elapsedDays)).toString();
 
     const categorySpending = Array.from(categoryMap.values()).map((c) => ({
       name: c.name,
@@ -137,7 +154,7 @@ export async function dashboardRoutes(app: FastifyInstance) {
     const debtReservedMinor = activeDebts.reduce((sum: bigint, d: any) => sum + BigInt(d.minPaymentMinor), 0n);
 
     // Current Period Budget Allocations
-    const curPeriod = generatePeriod(anchorDay, now);
+    const curPeriod = generatePeriod(anchorDay, utcToday(today));
     const pStartStr = curPeriod.start.toISOString().split("T")[0]!;
     const [budgetPeriodRecord] = await db
       .select()
@@ -167,7 +184,14 @@ export async function dashboardRoutes(app: FastifyInstance) {
       .from(userSubscriptions)
       .where(and(eq(userSubscriptions.userId, userId), eq(userSubscriptions.status, "active")));
 
-    const recurringMonthlyMinor = activeSubs.reduce((sum: bigint, s: any) => sum + BigInt(s.amountMinor), 0n);
+    // Monthly-equivalent cost: yearly / 12, weekly × 52 / 12.
+    const monthlyEquivalent = (s: any) => {
+      const amt = BigInt(s.amountMinor);
+      if (s.frequency === "yearly") return amt / 12n;
+      if (s.frequency === "weekly") return (amt * 52n) / 12n;
+      return amt;
+    };
+    const recurringMonthlyMinor = activeSubs.reduce((sum: bigint, s: any) => sum + monthlyEquivalent(s), 0n);
 
     return {
       data: {
@@ -194,8 +218,33 @@ export async function dashboardRoutes(app: FastifyInstance) {
           amountMinor: s.amountMinor,
           frequency: s.frequency,
           billingDay: s.billingDay,
+          nextBillingDate: s.nextBillingDate,
+          monthlyMinor: monthlyEquivalent(s).toString(),
         })),
       },
     };
   });
+}
+
+/** Local calendar date as YYYY-MM-DD (toISOString would shift to UTC and can return the previous day). */
+function ymd(d: Date): string {
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+}
+
+function isYmd(v: unknown): v is string {
+  return typeof v === "string" && /^\d{4}-\d{2}-\d{2}$/.test(v) && !Number.isNaN(parseYmd(v).getTime());
+}
+
+function parseYmd(v: string): Date {
+  const [y, m, d] = v.split("-").map(Number);
+  return new Date(y!, m! - 1, d!);
+}
+
+/** The local calendar day expressed as a UTC-midnight Date (what generatePeriod expects). */
+function utcToday(localDay: Date): Date {
+  return new Date(Date.UTC(localDay.getFullYear(), localDay.getMonth(), localDay.getDate()));
+}
+
+function utcToLocal(d: Date): Date {
+  return new Date(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate());
 }

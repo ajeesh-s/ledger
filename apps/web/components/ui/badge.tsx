@@ -3,17 +3,18 @@ import { cva, type VariantProps } from "class-variance-authority";
 import { cn } from "@/lib/utils";
 
 const badgeVariants = cva(
-  "inline-flex items-center rounded-full border px-2.5 py-0.5 text-xs font-semibold transition-colors focus:outline-none focus:ring-2 focus:ring-emerald-500 focus:ring-offset-2",
+  "inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-xs font-medium whitespace-nowrap [&_svg]:size-3",
   {
     variants: {
       variant: {
-        default:
-          "border-transparent bg-emerald-100 text-emerald-800 hover:bg-emerald-200",
-        secondary:
-          "border-transparent bg-slate-100 text-slate-800 hover:bg-slate-200",
-        destructive:
-          "border-transparent bg-rose-100 text-rose-800 hover:bg-rose-200",
-        outline: "text-slate-700 border-slate-200 bg-white/50",
+        default: "bg-primary-subtle text-primary-subtle-fg",
+        secondary: "bg-surface-2 text-fg-2",
+        outline: "border border-line text-fg-2",
+        positive: "bg-positive-subtle text-positive",
+        destructive: "bg-negative-subtle text-negative",
+        warning: "bg-warning-subtle text-warning",
+        info: "bg-info-subtle text-info",
+        gold: "bg-gold-subtle text-gold-fg",
       },
     },
     defaultVariants: {
@@ -22,14 +23,10 @@ const badgeVariants = cva(
   }
 );
 
-export interface BadgeProps
-  extends React.HTMLAttributes<HTMLDivElement>,
-    VariantProps<typeof badgeVariants> {}
+export interface BadgeProps extends React.HTMLAttributes<HTMLSpanElement>, VariantProps<typeof badgeVariants> {}
 
 function Badge({ className, variant, ...props }: BadgeProps) {
-  return (
-    <div className={cn(badgeVariants({ variant }), className)} {...props} />
-  );
+  return <span className={cn(badgeVariants({ variant }), className)} {...props} />;
 }
 
 export { Badge, badgeVariants };

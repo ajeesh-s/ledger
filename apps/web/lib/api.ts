@@ -52,7 +52,7 @@ export async function fetchApi<T>(
         errorMessage = errJson.error.message;
       }
     } catch (_) {}
-    throw new Error(errorMessage);
+    throw Object.assign(new Error(errorMessage), { status: response.status });
   }
 
   return response.json();

@@ -7,9 +7,19 @@ import { db } from "@ledger/db";
 import * as schema from "@ledger/db/schema";
 import { isNull } from "drizzle-orm";
 
+const IS_PRODUCTION = process.env.NODE_ENV === "production";
+
+if (IS_PRODUCTION && !process.env["BETTER_AUTH_SECRET"]) {
+  console.warn(
+    "⚠️  BETTER_AUTH_SECRET is not set — falling back to a value that is public in the source code, " +
+      "so sessions can be forged. Set BETTER_AUTH_SECRET (openssl rand -hex 32) and restart."
+  );
+}
+
 export const auth = betterAuth({
   secret: process.env["BETTER_AUTH_SECRET"] ?? "calmcoins_production_super_secret_auth_key_minimum_32_chars_long",
-  baseURL: process.env["BETTER_AUTH_URL"] ?? "https://calmcoins.com",
+  // Local dev defaults to the web app's origin so cookies work over plain http://localhost.
+  baseURL: process.env["BETTER_AUTH_URL"] ?? (IS_PRODUCTION ? "https://calmcoins.com" : "http://localhost:3000"),
   basePath: "/api/auth",
   database: drizzleAdapter(db, {
     provider: "pg",

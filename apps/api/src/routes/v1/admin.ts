@@ -1,24 +1,21 @@
 // apps/api/src/routes/v1/admin.ts — Admin Backoffice Management API
 
 import type { FastifyInstance } from "fastify";
-import { db, users, userModules, subscriptions, userSubscriptions, transactions, ledgerAccounts, categories, eq, and, sql } from "@ledger/db";
+import { db, users, userModules, userSubscriptions, transactions, ledgerAccounts, categories, eq, and, sql } from "@ledger/db";
 import { requireAuth, type AuthenticatedRequest } from "../../middleware/auth.js";
 import { z } from "zod";
 
+// Better Auth user ids are random strings, not UUIDs (only the seeded admin has a UUID).
+const MODULE_KEYS = ["debt", "subscriptions", "insights", "multi_currency", "reports", "goals", "sinking_funds", "attachments"] as const;
+
 const ToggleModuleSchema = z.object({
-  userId: z.string().uuid(),
-  moduleKey: z.string(),
+  userId: z.string().min(1).max(64),
+  moduleKey: z.enum(MODULE_KEYS),
   isEnabled: z.boolean(),
 });
 
-const UpdateSubscriptionSchema = z.object({
-  userId: z.string().uuid(),
-  planTier: z.enum(["free", "pro"]),
-  status: z.enum(["active", "cancelled", "trialing", "suspended"]),
-});
-
 const UpdateRoleSchema = z.object({
-  userId: z.string().uuid(),
+  userId: z.string().min(1).max(64),
   role: z.enum(["user", "admin", "super_admin"]),
 });
 
@@ -65,26 +62,20 @@ export async function adminRoutes(app: FastifyInstance) {
     const allUsers = await db.select().from(users);
     const allModules = await db.select().from(userModules);
     const allSubs = await db.select().from(userSubscriptions);
-    const allPlanSubs = await db.select().from(subscriptions);
 
     const userList = allUsers.map((u: any) => {
       const uModules = allModules.filter((m: any) => m.userId === u.id);
-      const planSub = allPlanSubs.find((s: any) => s.userId === u.id);
-      const isPro = planSub?.plan === "pro";
 
-      // Module Access Matrix:
-      // - FREE tier includes all core modules (debt, subscriptions).
-      // - PRO tier includes all modules (debt, subscriptions, insights, multi_currency, reports, goals, sinking_funds, attachments).
-      // - Explicit entries in user_modules table act as admin feature flag overrides.
+      // Every module is free and on by default; explicit user_modules rows act as admin feature-flag overrides.
       const featureFlags = {
         debt: uModules.find((m: any) => m.moduleKey === "debt")?.isEnabled ?? true,
         subscriptions: uModules.find((m: any) => m.moduleKey === "subscriptions")?.isEnabled ?? true,
-        insights: uModules.find((m: any) => m.moduleKey === "insights")?.isEnabled ?? isPro,
-        multi_currency: uModules.find((m: any) => m.moduleKey === "multi_currency")?.isEnabled ?? isPro,
-        reports: uModules.find((m: any) => m.moduleKey === "reports")?.isEnabled ?? isPro,
-        goals: uModules.find((m: any) => m.moduleKey === "goals")?.isEnabled ?? isPro,
-        sinking_funds: uModules.find((m: any) => m.moduleKey === "sinking_funds")?.isEnabled ?? isPro,
-        attachments: uModules.find((m: any) => m.moduleKey === "attachments")?.isEnabled ?? isPro,
+        insights: uModules.find((m: any) => m.moduleKey === "insights")?.isEnabled ?? true,
+        multi_currency: uModules.find((m: any) => m.moduleKey === "multi_currency")?.isEnabled ?? true,
+        reports: uModules.find((m: any) => m.moduleKey === "reports")?.isEnabled ?? true,
+        goals: uModules.find((m: any) => m.moduleKey === "goals")?.isEnabled ?? true,
+        sinking_funds: uModules.find((m: any) => m.moduleKey === "sinking_funds")?.isEnabled ?? true,
+        attachments: uModules.find((m: any) => m.moduleKey === "attachments")?.isEnabled ?? true,
       };
 
       return {
@@ -97,8 +88,6 @@ export async function adminRoutes(app: FastifyInstance) {
         paydayAnchorDay: u.paydayAnchorDay,
         createdAt: u.createdAt,
         featureFlags,
-        subscriptionTier: planSub?.plan ?? "free",
-        subscriptionStatus: planSub?.status ?? "active",
       };
     });
 
@@ -110,7 +99,16 @@ export async function adminRoutes(app: FastifyInstance) {
     const authReq = req as AuthenticatedRequest;
     if (!ensureAdmin(authReq, reply)) return;
 
-    const body = ToggleModuleSchema.parse(req.body);
+    const parsed = ToggleModuleSchema.safeParse(req.body);
+    if (!parsed.success) {
+      return reply.status(400).send({ error: { code: "VALIDATION_ERROR", message: "Invalid module toggle." } });
+    }
+    const body = parsed.data;
+
+    const [target] = await db.select({ id: users.id }).from(users).where(eq(users.id, body.userId)).limit(1);
+    if (!target) {
+      return reply.status(404).send({ error: { code: "NOT_FOUND", message: "User not found." } });
+    }
 
     await db
       .insert(userModules)
@@ -128,47 +126,16 @@ export async function adminRoutes(app: FastifyInstance) {
     return { success: true, message: `Module '${body.moduleKey}' set to ${body.isEnabled}` };
   });
 
-  // PATCH /v1/admin/users/subscription — Change user plan tier (Free vs Pro)
-  app.patch("/users/subscription", async (req, reply) => {
-    const authReq = req as AuthenticatedRequest;
-    if (!ensureAdmin(authReq, reply)) return;
-
-    const body = UpdateSubscriptionSchema.parse(req.body);
-
-    const [existingSub] = await db
-      .select()
-      .from(subscriptions)
-      .where(eq(subscriptions.userId, body.userId))
-      .limit(1);
-
-    if (existingSub) {
-      await db
-        .update(subscriptions)
-        .set({
-          plan: body.planTier as any,
-          status: body.status === "suspended" ? "canceled" : (body.status as any),
-          updatedAt: new Date(),
-        })
-        .where(eq(subscriptions.userId, body.userId));
-    } else {
-      await db.insert(subscriptions).values({
-        userId: body.userId,
-        plan: body.planTier as any,
-        status: body.status === "suspended" ? "canceled" : (body.status as any),
-        createdAt: new Date(),
-        updatedAt: new Date(),
-      });
-    }
-
-    return { success: true, message: `Updated user subscription to ${body.planTier} (${body.status})` };
-  });
-
   // PATCH /v1/admin/users/role — Change user role (User vs Admin)
   app.patch("/users/role", async (req, reply) => {
     const authReq = req as AuthenticatedRequest;
     if (!ensureAdmin(authReq, reply)) return;
 
-    const body = UpdateRoleSchema.parse(req.body);
+    const parsed = UpdateRoleSchema.safeParse(req.body);
+    if (!parsed.success) {
+      return reply.status(400).send({ error: { code: "VALIDATION_ERROR", message: "Invalid role change." } });
+    }
+    const body = parsed.data;
 
     const [updated] = await db
       .update(users)
@@ -176,7 +143,11 @@ export async function adminRoutes(app: FastifyInstance) {
       .where(eq(users.id, body.userId))
       .returning();
 
-    return { data: updated };
+    if (!updated) {
+      return reply.status(404).send({ error: { code: "NOT_FOUND", message: "User not found." } });
+    }
+
+    return { data: { id: updated.id, email: updated.email, name: updated.name, role: updated.role } };
   });
 
   // GET /v1/admin/categories — List system default categories & subcategories (userId IS NULL)

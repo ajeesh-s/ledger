@@ -1,134 +1,151 @@
-# 💎 Ledger — Payday-Anchored Personal Finance & Cashflow Workspace
+# Calm Coins
 
-**Ledger** is a modern, privacy-focused personal finance application built on a monorepo architecture. Designed around a **payday-anchored envelope budgeting model**, Ledger eliminates third-party bank connections in favor of intentional, zero-based cashflow management, multi-currency precision, and real-time safe-to-spend metrics.
+**Calm, payday-to-payday budgeting. Free forever — no ads, no bank connection, no data selling.**
 
----
-
-## ✨ Key Features
-
-### 🌍 1. Dynamic Global Currency Management
-- **Multi-Currency Support**: Switch base currency seamlessly across **150+ world currencies** (`USD`, `EUR`, `GBP`, `INR`, `CAD`, `JPY`, etc.).
-- **Global Context Synchronization**: Instant app-wide rendering of currency symbols (`$`, `€`, `£`, `₹`) and locale formatting without full page reloads.
-- **Integer Minor-Unit Precision**: Store all financial balances as integer minor units (`BigInt`) to prevent IEEE 754 floating-point rounding errors.
-
-### 📅 2. Payday-Anchored Envelope Budgeting
-- **Payday Alignment**: Budget cycles anchor to user payday schedules (e.g. 1st or 25th of every month).
-- **Safe-To-Spend Calculation**: Real-time formula computing clear discretionary balance:
-  $$\text{Safe To Spend} = \text{Baseline Income} - \text{Debt Servicing Obligations} - \text{Budget Envelope Allocations}$$
-- **Envelope Rollovers**: Allocate income across essential & discretionary categories with optional period rollover capabilities.
-
-### 💳 3. Transaction Ledger & Flexible Filters
-- **Inline Quick Add & Keyboard Shortcuts**: Fast entry using `Ctrl+N` or inline quick-add row.
-- **Multi-Filter Workspace**:
-  - **Payday Cycle Preset**: 1-click filter for the active payday period.
-  - **Flexible Timeframes**: `This Month`, `Last 30 Days`, `This Quarter`, `This Year`, `Custom Date Range`, `All Time`.
-  - Filter by Account Envelope, Category Taxonomy, or Transaction Type (`Income` vs `Expense`).
-
-### 🏷️ 4. Taxonomy & Category Management
-- **Static System Base**: Pre-seeded immutable default categories (Housing, Utilities, Food, Salary, etc.).
-- **User Customization**: Add, rename, edit, or color-code user-specific categories and nested subcategories.
-
-### 📉 5. Debt Servicing & Payoff Strategies
-- **Snowball vs Avalanche**: Live side-by-side comparison of debt payoff strategies (psychological quick wins vs. interest minimization).
-- **Payoff Timelines**: Calculates estimated settlement dates and total interest saved.
-
-### 🔄 6. Recurring Commitments & Subscriptions
-- Track memberships, recurring bills, and auto-renewals with monthly burn rate metrics.
+Calm Coins is a personal finance app built around one question: *how much is safe to spend until my next payday?* You log income and spending yourself (in seconds), give each pay cycle's money a job in budget envelopes, plan your way out of debt and keep an eye on recurring bills. Every feature is free for everyone; the project is supported by optional donations.
 
 ---
 
-## 🏗️ Architecture & Monorepo Structure
+## Features
 
-Built using **pnpm workspaces** and **Turborepo**:
+| Area | What it does |
+| --- | --- |
+| **Dashboard** | *Safe to spend* (monthly income − debt minimums − budgeted envelopes), today / week / month / pay-cycle / custom stats, spending by category, recent activity, recurring bills. |
+| **Transactions** | Quick Log from anywhere (press **N**, or the **+** button on mobile), search, filters (type, account, category, pay cycle, custom dates), day-grouped ledger with daily totals, edit/delete, CSV export, repeat-as-bill. |
+| **Budget** | Pay cycles anchored to your payday (1st–28th). Envelopes per category with progress bars, overspent alerts, roll-over, "Suggest amounts". |
+| **Accounts** | Everyday, bills, savings… balances per account and transfers between them. |
+| **Debts** | Avalanche vs Snowball comparison, extra-payment simulator, debt-free date, log payments. |
+| **Subscriptions** | Recurring bills ordered by next charge, monthly & yearly cost, pause, mark paid. |
+| **Insights** | Plain-language tips about your spending. |
+| **Settings** | Profile, base currency (150+), payday, usual income, categories, light/dark/system theme. |
+| **Guided tour** | 15-step spotlight tour of the real app. Offered once on each user's first sign-in; replay any time from **Take a tour** (sidebar) / **Tour** (mobile header). |
+| **Support** | Donation page (coffee / pizza / test-phone / laptop fund) — see [Donations](#donations). |
+| **Backoffice** | Super Admin area at `/admin`: users, roles, feature modules, usage stats. |
+
+Design: warm neutrals with the burgundy + gold Calm Coins brand, full light and dark themes, mobile-first layout (sidebar on desktop, bottom tab bar on phones), calm motion that respects *reduce motion*.
+
+---
+
+## Architecture
+
+pnpm workspaces + Turborepo:
 
 ```
 ledger/
 ├── apps/
-│   ├── web/               # Next.js 14 (App Router), Vanilla/Tailwind CSS, Framer Motion, Lucide Icons
-│   └── api/               # Fastify backend API server with Zod schema validation & JWT auth
+│   ├── web/      Next.js 16 (App Router), React 19, Tailwind CSS v4, Radix UI, framer-motion
+│   ├── api/      Fastify 5 REST API (/v1/*), Better Auth (/api/auth/*), Zod validation
+│   └── admin/    Placeholder Next.js app (the real backoffice lives in web at /admin)
 └── packages/
-    ├── core/              # Shared domain logic, integer money arithmetic, static currencies & categories
-    └── db/                # Drizzle ORM schema, PostgreSQL migrations, and database seed scripts
+    ├── core/     Pure domain logic: integer money, pay periods, safe-to-spend, debt simulator, insights
+    ├── db/       Drizzle ORM schema, startup schema/seed (seed.ts), Postgres or embedded PGlite
+    ├── schema/   Shared Zod schemas
+    └── ui/       Shared theme tokens (Mantine ramps used by apps/admin)
 ```
+
+- **Money** is stored as integer minor units (`BigInt`), never floats.
+- **Database:** Postgres when `DATABASE_URL` is set; otherwise an embedded PGlite database in `packages/db/.pglite-data` (zero setup for local dev).
+- **Web ↔ API:** the web app rewrites `/api/auth/*` and `/v1/*` to the API (`API_INTERNAL_URL`, default `http://localhost:4000` in dev).
 
 ---
 
-## 🚀 Getting Started & Local Development
+## Getting started (local development)
 
-### Prerequisites
-- **Node.js**: `v18.0.0` or higher
-- **pnpm**: `v8.0.0` or higher
-- **PostgreSQL**: Local or hosted instance (e.g. Supabase, Docker, Neon)
-
-### 1. Installation
-
-Clone the repository and install workspace dependencies:
+**Prerequisites:** Node.js ≥ 22, pnpm ≥ 9.
 
 ```bash
 git clone https://github.com/ajeesh-s/ledger.git
 cd ledger
 pnpm install
-```
-
-### 2. Environment Setup
-
-Create `.env` files in `apps/api` and `apps/web` (refer to `.env.example`):
-
-**`apps/api/.env`**:
-```env
-PORT=3001
-NODE_ENV=development
-DATABASE_URL="postgresql://postgres:postgres@localhost:5432/ledger"
-JWT_SECRET="your-super-secret-jwt-key"
-```
-
-**`apps/web/.env`**:
-```env
-NEXT_PUBLIC_API_URL="http://localhost:3001"
-```
-
-### 3. Database Migration & Seeding
-
-Run Drizzle database migrations and populate default currencies, category taxonomies, and demo transactions:
-
-```bash
-pnpm db:migrate
-pnpm db:seed
-```
-
-### 4. Running Locally
-
-Start the development servers for all workspace apps concurrently:
-
-```bash
 pnpm dev
 ```
 
-- **Frontend App**: `http://localhost:3000`
-- **Backend API**: `http://localhost:3001`
+- Web: http://localhost:3000
+- API: http://localhost:4000 (health check: `/health`)
+
+No database or `.env` is needed for local development: the API uses embedded PGlite and, on start, creates the tables, the default categories and a dev Super Admin (`admin@ledger.com` / `password123`).
+
+Then **sign up** at http://localhost:3000/signup to create a normal user. The tour starts on your first sign-in.
+
+> Run only **one** API process at a time against the same PGlite folder — two processes opening it at once can corrupt it. Delete `packages/db/.pglite-data` to start from scratch.
+
+### Dev conveniences (never active in production)
+
+- **Developer shortcuts** on the login page sign in as a persona without a password.
+- The API accepts an `x-user-email` header to act as an existing user (used by the shortcuts and tests). Unknown emails get `401`.
+
+### Environment variables
+
+The API reads variables from the process environment (there is no automatic `.env` loading in dev — export them or prefix the command). See [`.env.example`](.env.example) for the full annotated list.
+
+| Variable | Used by | Default | Notes |
+| --- | --- | --- | --- |
+| `DATABASE_URL` | api | *(unset → PGlite)* | Postgres connection string. Neon/Supabase/RDS get SSL automatically. |
+| `PGLITE_DATA_DIR` | api | `packages/db/.pglite-data` | Where the embedded dev database lives. |
+| `BETTER_AUTH_SECRET` | api | dev fallback | **Required in production** (`openssl rand -hex 32`). |
+| `BETTER_AUTH_URL` | api | `http://localhost:3000` (dev) | Public URL the browser uses for auth. |
+| `WEB_URL` | api | `http://localhost:3000` | Allowed CORS origin. |
+| `API_PORT` / `API_HOST` | api | `4000` / `0.0.0.0` | |
+| `SUPERADMIN_EMAIL` | api | `admin@ledger.com` | Super Admin created on first start. |
+| `SUPERADMIN_PASSWORD` | api | `password123` (dev only) | **Required in production** (≥ 12 chars). Applied only when the admin is first created. |
+| `RATE_LIMIT_MAX` | api | `100` | Requests per minute per IP. Raise only for local e2e runs. |
+| `LOG_LEVEL` | api | `info` | |
+| `API_INTERNAL_URL` | web (server) | `http://localhost:4000` dev / `http://api:4000` prod | Target of the `/v1` and `/api/auth` rewrites. |
+| `NEXT_PUBLIC_API_URL` | web (build) | — | Public API URL (build-time). |
+| `NEXT_PUBLIC_APP_URL` | web (build) | `http://localhost:3000` | Used for metadata. |
+| `NEXT_PUBLIC_DONATE_URL` | web (build) | *(unset → "Donations coming soon")* | Your Buy Me a Coffee / Ko-fi / GitHub Sponsors / Stripe Payment Link. |
 
 ---
 
-## 🛠️ Available Scripts
+## Scripts
 
 | Command | Description |
-| :--- | :--- |
-| `pnpm dev` | Start development servers for Next.js frontend and Fastify API |
-| `pnpm build` | Build production bundles across all packages |
-| `pnpm db:migrate` | Execute Drizzle ORM migrations |
-| `pnpm db:seed` | Seed default categories, currencies, and demo user data |
-| `pnpm typecheck` | Run TypeScript type checks across all monorepo packages |
+| --- | --- |
+| `pnpm dev` | Run web + API (and packages) in watch mode |
+| `pnpm build` | Production builds for all apps |
+| `pnpm test` | Unit tests (core, web, API) |
+| `pnpm typecheck` | TypeScript across the monorepo |
+| `pnpm lint` | ESLint |
+| `pnpm db:seed` | Run the idempotent startup seed manually (it also runs on every API start) |
+| `pnpm db:studio` | Drizzle Studio for browsing the database |
+
+> `pnpm db:push` exists for throwaway local databases only. **Never run it against production** — it can drop columns and tables.
 
 ---
 
-## 🔒 Design Philosophy
+## Production data safety
 
-- **No Third-Party Bank Scrapes**: Eliminates broken API connections, credential sharing, and delayed syncs.
-- **Integer Storage**: Amounts stored as integer minor units (`1000` = `$10.00`) to guarantee mathematical correctness.
-- **Calm UX**: Modern visual design featuring HSL palette tokens, smooth micro-animations, and minimal noise.
+On every start (so on every release) the API runs [`packages/db/src/seed.ts`](packages/db/src/seed.ts):
+
+- **Additive schema only** — `CREATE TABLE IF NOT EXISTS` / `ADD COLUMN IF NOT EXISTS`. Nothing is ever dropped, deleted or overwritten.
+- **Seeds only** the 24 default categories (if none exist) and the Super Admin (if missing). No demo users, accounts or transactions.
+- **Super Admin password** comes from `SUPERADMIN_PASSWORD` and is set once, when the admin is created. Later releases never change it. Exception: if an old database still has the insecure legacy default (`password123`), it is replaced once with `SUPERADMIN_PASSWORD`.
+- Without `SUPERADMIN_PASSWORD` in production the admin is created without a password and a warning is logged.
 
 ---
 
-## 📄 License
+## Donations
 
-Distributed under the MIT License. See `LICENSE` for details.
+Calm Coins is free; donations keep it running. Set `NEXT_PUBLIC_DONATE_URL` at **build time** of the web app (Dockerfile build arg / docker-compose `args`). Until it is set, donate buttons show "Donations coming soon".
+
+Tier names, suggested amounts and copy live in [`apps/web/lib/donate.ts`](apps/web/lib/donate.ts). Donating never unlocks anything — every user gets the same app.
+
+---
+
+## Working on the web app
+
+- **Design tokens** live in [`apps/web/app/globals.css`](apps/web/app/globals.css) and are exposed as Tailwind utilities (`bg-surface`, `text-fg-2`, `border-line`, `bg-primary`, `text-positive`, `bg-gold`, `text-heart`…). Use these instead of raw palette colours so both themes keep working.
+- **Building blocks** in [`components/ui/kit.tsx`](apps/web/components/ui/kit.tsx): `PageHeader`, `SectionHeader`, `StatCard` (with count-up), `EmptyState`, `Skeleton`, `SegmentedControl`, `ProgressBar`, `IconTile`, `Logo`, `AnimatedValue`, `RevealOnScroll`. Primitives (Button, Card, Input/Field, Select, Dialog — a bottom sheet on phones, Tabs, Switch, Table, Badge) are in `components/ui/`.
+- **Motion utilities:** `.stagger` (cascade list children), `.lift` (hover lift), `.reveal` (scroll reveal), `.heartbeat`; pages fade in section by section automatically.
+- **Guided tour:** steps are in [`components/ProductTour.tsx`](apps/web/components/ProductTour.tsx). Mark a section with `data-tour="<id>"` and reference it from a step. If the element isn't on screen the step falls back to a centred card. Completion is stored per user (`users.tour_completed_at`, `POST /v1/users/me/tour`).
+- **Live refresh:** call `useLedgerRefresh(reload)` on pages showing transaction data so they update after a Quick Log.
+- Note: this repo uses Next.js 16 — see [`apps/web/AGENTS.md`](apps/web/AGENTS.md).
+
+---
+
+## Deployment
+
+- **Coolify (recommended):** [coolify_deployment_guide.md](coolify_deployment_guide.md)
+- **Plain VPS with Docker Compose + Nginx:** [production_deployment_guide.md](production_deployment_guide.md) and [`deploy.sh`](deploy.sh)
+
+Before the first production start, set at least: `BETTER_AUTH_SECRET`, `BETTER_AUTH_URL`, `WEB_URL`, `SUPERADMIN_EMAIL`, `SUPERADMIN_PASSWORD`, strong `POSTGRES_*` credentials, and optionally `NEXT_PUBLIC_DONATE_URL`.

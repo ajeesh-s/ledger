@@ -29,6 +29,19 @@ describe("Insights Engine & Rules Unit Tests", () => {
     expect((overbudgetInsight?.payload as any)?.title).toBe("Budget Allocation Exceeded");
   });
 
+  it("does not flag a category spent exactly to its budget as over", () => {
+    const input: FinancialSummaryInput = {
+      safeToSpendMinor: 50000n,
+      baselineIncomeMinor: 200000n,
+      currency: "GBP",
+      categorySpends: [{ categoryId: "rent", categoryName: "Rent", budgetedMinor: 120000n, spentMinor: 120000n }],
+      activeDebtCount: 0,
+      highestApr: 0,
+    };
+    const insights = runInsightRules(defaultInsightRules, input);
+    expect(insights.find((i) => i.ruleKey === "overbudget_risk")).toBeUndefined();
+  });
+
   it("evaluates safeToSpendWarningRule on negative safe to spend balance", () => {
     const input: FinancialSummaryInput = {
       safeToSpendMinor: -5000n,

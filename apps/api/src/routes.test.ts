@@ -79,18 +79,29 @@ describe("Fastify API Route Unit Tests (Super Admin)", () => {
     expect(json.data.name).toBe("System Administrator");
   });
 
-  it("PATCH /v1/users/me/plan updates user subscription plan", async () => {
+  it("GET /v1/users/me has every module enabled (Calm Coins is free)", async () => {
     const res = await app.inject({
-      method: "PATCH",
-      url: "/v1/users/me/plan",
+      method: "GET",
+      url: "/v1/users/me",
       headers: { "x-user-email": adminEmail },
-      payload: { planTier: "pro" },
     });
 
     expect(res.statusCode).toBe(200);
     const json = res.json();
-    expect(json.success).toBe(true);
-    expect(json.planTier).toBe("pro");
+    expect(json.data.planTier).toBeUndefined();
+    expect(json.data.modules.every((m: { isEnabled: boolean }) => m.isEnabled)).toBe(true);
+  });
+
+  it("POST /v1/users/me/tour marks the product tour as completed", async () => {
+    const res = await app.inject({
+      method: "POST",
+      url: "/v1/users/me/tour",
+      headers: { "x-user-email": adminEmail },
+    });
+    expect(res.statusCode).toBe(200);
+
+    const me = await app.inject({ method: "GET", url: "/v1/users/me", headers: { "x-user-email": adminEmail } });
+    expect(me.json().data.tourCompleted).toBe(true);
   });
 
   // 4. Accounts API

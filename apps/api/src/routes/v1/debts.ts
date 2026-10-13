@@ -69,10 +69,18 @@ export async function debtsRoutes(app: FastifyInstance) {
     const { id } = req.params as { id: string };
     const body = UpdateDebtSchema.parse(req.body);
 
+    // A balance paid down to zero marks the debt as settled (unless the caller says otherwise);
+    // raising the balance again re-opens it.
+    let isSettled = body.isSettled;
+    if (isSettled === undefined && body.balanceMinor !== undefined) {
+      isSettled = body.balanceMinor <= 0n;
+    }
+
     const [updated] = await db
       .update(debts)
       .set({
         ...body,
+        isSettled,
         currency: body.currency ? body.currency.toUpperCase() : undefined,
         apr: body.apr !== undefined ? body.apr.toString() : undefined,
         updatedAt: new Date(),
@@ -155,7 +163,7 @@ export async function debtsRoutes(app: FastifyInstance) {
   // POST /v1/debts/simulate — Simulate payoff timelines (Snowball vs Avalanche comparison)
   app.post("/simulate", async (req) => {
     const authReq = req as AuthenticatedRequest;
-    const { extraPaymentMinor = "0" } = req.body as { extraPaymentMinor?: string };
+    const { extraPaymentMinor = "0" } = (req.body ?? {}) as { extraPaymentMinor?: string };
 
     const activeDebts = await db
       .select()
@@ -173,7 +181,13 @@ export async function debtsRoutes(app: FastifyInstance) {
     }
 
     const currency = activeDebts[0]?.currency ?? "GBP";
-    const extraMinor = BigInt(extraPaymentMinor);
+    let extraMinor = 0n;
+    try {
+      extraMinor = BigInt(String(extraPaymentMinor));
+    } catch {
+      extraMinor = 0n;
+    }
+    if (extraMinor < 0n) extraMinor = 0n;
 
     const formattedDebts: DebtInput[] = activeDebts.map((d: any) => ({
       id: d.id,
@@ -202,6 +216,7 @@ export async function debtsRoutes(app: FastifyInstance) {
         snowball: {
           strategy: "snowball",
           payoffMonths: snowballRes.payoffMonths,
+          paidOff: snowballRes.paidOff,
           totalInterestPaidMinor: toMinorUnits(snowballRes.totalInterestPaid).toString(),
           months: snowballRes.months.slice(0, 120).map((m) => ({
             month: m.month,
@@ -211,6 +226,7 @@ export async function debtsRoutes(app: FastifyInstance) {
         avalanche: {
           strategy: "avalanche",
           payoffMonths: avalancheRes.payoffMonths,
+          paidOff: avalancheRes.paidOff,
           totalInterestPaidMinor: toMinorUnits(avalancheRes.totalInterestPaid).toString(),
           months: avalancheRes.months.slice(0, 120).map((m) => ({
             month: m.month,

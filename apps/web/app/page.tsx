@@ -2,604 +2,675 @@
 
 import { useState } from "react";
 import Link from "next/link";
+import type { Route } from "next";
 import { motion } from "framer-motion";
-import { Button } from "@/components/ui/button";
-import { Card } from "@/components/ui/card";
-import { Badge } from "@/components/ui/badge";
+import type { LucideIcon } from "lucide-react";
 import {
-  Calendar,
-  Flame,
   ArrowRight,
-  CheckCircle2,
+  Calendar,
+  Check,
+  ChevronRight,
+  Flame,
+  LayoutDashboard,
   Lock,
+  PenLine,
+  PiggyBank,
   Repeat,
-  Sparkles,
-  Zap,
   ShieldCheck,
   TrendingUp,
-  CreditCard,
-  PieChart,
-  Layers,
-  ChevronRight,
-  UserCheck,
-  Check,
+  Wallet,
+  X,
+  Zap,
 } from "lucide-react";
+import { Button } from "@/components/ui/button";
+import { Badge } from "@/components/ui/badge";
+import { Logo, IconTile, ProgressBar, SegmentedControl, RevealOnScroll } from "@/components/ui/kit";
+import { ThemeToggle } from "@/components/ThemeToggle";
+import { DonateButton, DonationTiers } from "@/components/Support";
+import { cn } from "@/lib/utils";
+
+type PreviewTab = "overview" | "budget" | "debt" | "subs";
+
+const container = "mx-auto w-full max-w-6xl px-4 sm:px-6 lg:px-8";
+
+const navLinks = [
+  { href: "#features", label: "Features" },
+  { href: "#how-it-works", label: "How it works" },
+  { href: "#why-calm", label: "Why Calm Coins" },
+  { href: "#free", label: "It's free" },
+];
+
+const features: { icon: LucideIcon; tone: "primary" | "gold" | "positive" | "info" | "neutral" | "warning"; title: string; body: string; href: Route; cta: string }[] = [
+  {
+    icon: Calendar,
+    tone: "primary",
+    title: "Payday-anchored budgeting",
+    body: "Plan each cycle around the day you get paid, not an arbitrary calendar month.",
+    href: "/budget",
+    cta: "Payday cycles",
+  },
+  {
+    icon: Flame,
+    tone: "gold",
+    title: "Snowball and avalanche payoff",
+    body: "Compare quick wins against interest savings side by side, and see your debt-free date.",
+    href: "/debts",
+    cta: "Debt calculator",
+  },
+  {
+    icon: Repeat,
+    tone: "info",
+    title: "Commitments and subscriptions",
+    body: "Track renewals and fixed bills so they're covered before any discretionary spending.",
+    href: "/subscriptions",
+    cta: "Subscriptions",
+  },
+  {
+    icon: Zap,
+    tone: "neutral",
+    title: "Quick log and shortcuts",
+    body: "Press N or use inline entry to log income and expenses in a few seconds.",
+    href: "/transactions",
+    cta: "Transactions",
+  },
+  {
+    icon: ShieldCheck,
+    tone: "positive",
+    title: "No bank connection needed",
+    body: "No aggregators, no shared bank credentials, no broken syncs. Your data stays yours.",
+    href: "/login",
+    cta: "Privacy",
+  },
+  {
+    icon: TrendingUp,
+    tone: "warning",
+    title: "Helpful insights",
+    body: "Gentle alerts and spending trends that flag overspending before it happens.",
+    href: "/insights",
+    cta: "Insights",
+  },
+];
+
+const steps = [
+  {
+    icon: Calendar,
+    title: "Set your payday",
+    body: "Tell Calm Coins when you're paid and how much comes in. Every cycle starts there.",
+  },
+  {
+    icon: PiggyBank,
+    title: "Give every euro a job",
+    body: "Split income into envelopes for bills, debt and everyday spending.",
+  },
+  {
+    icon: PenLine,
+    title: "Log as you go",
+    body: "Add spending in seconds and always know what's safe to spend until next payday.",
+  },
+];
+
+const faqs = [
+  {
+    q: "Do I need to connect my bank?",
+    a: "No. Calm Coins works without bank connections. You log transactions yourself, which keeps your credentials private and your budget intentional.",
+  },
+  {
+    q: "What does payday-anchored mean?",
+    a: "Your budget cycle runs from one payday to the next, so your envelopes match the money you actually have.",
+  },
+  {
+    q: "Can I use more than one currency?",
+    a: "Yes. Amounts are stored as exact integers per currency, and you can pick from 150+ currencies.",
+  },
+  {
+    q: "Is it really free?",
+    a: "Yes — every feature, for everyone. There are no paid plans, no ads and no data selling. If Calm Coins helps you, you can buy me a coffee to keep it running.",
+  },
+  {
+    q: "How do you keep the lights on?",
+    a: "Donations. They pay for servers, the domain and time to build new features. Donating is optional and doesn't unlock anything.",
+  },
+];
 
 export default function HomePage() {
-  const [activeTab, setActiveTab] = useState<"overview" | "budget" | "debt" | "subs">("overview");
+  const [activeTab, setActiveTab] = useState<PreviewTab>("overview");
 
   return (
-    <div className="min-h-screen bg-[var(--color-bg)] text-[var(--color-text-primary)] selection:bg-[var(--color-primary-subtle)] selection:text-[var(--color-primary)] relative font-sans">
-      {/* Dynamic Background Mesh Gradients */}
-      <div className="fixed inset-0 overflow-hidden pointer-events-none z-0 opacity-40">
-        <div className="absolute -top-40 -left-40 w-[32rem] h-[32rem] bg-[var(--color-primary-subtle)] rounded-full blur-[120px]" />
-        <div className="absolute top-1/3 -right-40 w-[36rem] h-[36rem] bg-[var(--color-secondary-subtle)] rounded-full blur-[140px]" />
-        <div className="absolute -bottom-40 left-1/4 w-[30rem] h-[30rem] bg-[var(--color-primary-subtle)] rounded-full blur-[120px]" />
-      </div>
-
-      {/* Header Navigation */}
-      <header className="relative z-50 border-b border-[var(--color-border)] glass-nav sticky top-0 backdrop-blur-md">
-        <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 h-20 flex items-center justify-between">
-          <Link href="/" className="flex items-center gap-3 group">
-            <img src="/horizontal-light.svg" alt="Calm Coins" className="h-9 w-auto dark:hidden transition-transform group-hover:scale-105" />
-            <img src="/horizontal-dark.svg" alt="Calm Coins" className="h-9 w-auto hidden dark:block transition-transform group-hover:scale-105" />
+    <div className="min-h-dvh bg-bg text-fg">
+      {/* ── Nav ───────────────────────────────────────────────────── */}
+      <header className="sticky top-0 z-40 border-b border-line bg-bg/85 backdrop-blur-md">
+        <div className={cn(container, "flex h-16 items-center justify-between gap-3")}>
+          <Link href="/" aria-label="Calm Coins home" className="shrink-0">
+            <Logo />
           </Link>
 
-          <nav className="hidden md:flex items-center gap-8 text-sm font-bold text-[var(--color-text-secondary)]">
-            <a href="#features" className="hover:text-[var(--color-primary)] transition-colors">Features</a>
-            <a href="#demo" className="hover:text-[var(--color-primary)] transition-colors">Live Preview</a>
-            <a href="#why-calm" className="hover:text-[var(--color-primary)] transition-colors">Why Calm Coins</a>
-            <a href="#pricing" className="hover:text-[var(--color-primary)] transition-colors">Pricing</a>
+          <nav className="hidden items-center gap-1 md:flex" aria-label="Sections">
+            {navLinks.map((l) => (
+              <a
+                key={l.href}
+                href={l.href}
+                className="rounded-lg px-3 py-2 text-sm font-medium text-fg-2 transition-colors hover:bg-surface-2 hover:text-fg"
+              >
+                {l.label}
+              </a>
+            ))}
           </nav>
 
-          <div className="flex items-center gap-3">
-            <Link href="/login">
-              <Button variant="ghost" className="text-[var(--color-text-primary)] hover:bg-[var(--color-surface-2)] font-extrabold cursor-pointer">
-                Sign In
-              </Button>
-            </Link>
-            <Link href="/signup">
-              <Button className="bg-[var(--color-primary)] hover:bg-[var(--color-primary-hover)] text-[var(--color-on-primary)] font-black shadow-lg px-5 cursor-pointer">
-                Get Started Free
-              </Button>
-            </Link>
+          <div className="flex items-center gap-1 sm:gap-2">
+            <ThemeToggle compact />
+            <Button variant="ghost" size="sm" asChild className="h-9 px-2.5 sm:px-3">
+              <Link href="/login">Sign in</Link>
+            </Button>
+            <Button size="sm" asChild className="h-9">
+              <Link href="/signup">Get started</Link>
+            </Button>
           </div>
         </div>
       </header>
 
-      {/* Hero Section */}
-      <section className="relative z-10 pt-20 pb-20 px-4 sm:px-6 lg:px-8 max-w-7xl mx-auto text-center">
-        <motion.div
-          initial={{ opacity: 0, y: 20 }}
-          animate={{ opacity: 1, y: 0 }}
-          transition={{ duration: 0.6 }}
-          className="space-y-6 max-w-4xl mx-auto"
-        >
-          <div className="inline-flex items-center gap-2 px-4 py-1.5 rounded-full border border-[var(--color-border)] bg-[var(--color-surface)] text-[var(--color-primary)] text-xs font-black shadow-xs">
-            <Sparkles className="w-4 h-4 text-[var(--color-primary)] animate-pulse" />
-            <span>Zero Third-Party Bank Scrapers • Payday-Anchored Control</span>
-          </div>
-
-          <h1 className="text-4xl sm:text-6xl lg:text-7xl font-black tracking-tight text-[var(--color-text-primary)] leading-[1.08]">
-            Intentional Cashflow. <br />
-            <span className="bg-gradient-to-r from-[var(--color-primary)] via-[var(--color-secondary)] to-[var(--color-primary-hover)] bg-clip-text text-transparent">
-              Anchored to Your Payday.
-            </span>
-          </h1>
-
-          <p className="text-lg sm:text-xl text-[var(--color-text-secondary)] font-medium max-w-2xl mx-auto leading-relaxed">
-            The calm personal finance workspace built for zero-based envelope budgeting, real-time safe-to-spend tracking, and multi-currency integer precision.
-          </p>
-
-          <div className="pt-4 flex flex-col sm:flex-row items-center justify-center gap-4">
-            <Link href="/signup" className="w-full sm:w-auto">
-              <Button size="lg" className="w-full sm:w-auto bg-[var(--color-primary)] hover:bg-[var(--color-primary-hover)] text-[var(--color-on-primary)] font-black text-base h-14 px-9 shadow-xl cursor-pointer transition-all hover:scale-105">
-                <span>Start Budgeting Free</span>
-                <ArrowRight className="w-5 h-5 ml-2" />
-              </Button>
-            </Link>
-            <Link href="/login" className="w-full sm:w-auto">
-              <Button size="lg" variant="outline" className="w-full sm:w-auto border-[var(--color-border)] bg-[var(--color-surface)] text-[var(--color-text-primary)] font-extrabold text-base h-14 px-8 hover:bg-[var(--color-surface-2)] cursor-pointer">
-                <span>Sign In to Workspace</span>
-              </Button>
-            </Link>
-          </div>
-
-          {/* Social Proof Pills */}
-          <div className="pt-8 flex flex-wrap justify-center items-center gap-6 text-xs text-[var(--color-text-secondary)] font-bold">
-            <div className="flex items-center gap-2">
-              <CheckCircle2 className="w-4 h-4 text-[var(--color-success)]" />
-              <span>No Credit Card Required</span>
-            </div>
-            <div className="flex items-center gap-2">
-              <CheckCircle2 className="w-4 h-4 text-[var(--color-success)]" />
-              <span>150+ Multi-Currency Precision</span>
-            </div>
-            <div className="flex items-center gap-2">
-              <CheckCircle2 className="w-4 h-4 text-[var(--color-success)]" />
-              <span>100% Privacy & Data Security</span>
-            </div>
-          </div>
-        </motion.div>
-
-        {/* Interactive Workspace Showcase */}
-        <section id="demo" className="mt-16 relative max-w-5xl mx-auto">
+      <main>
+        <RevealOnScroll />
+        {/* ── Hero ────────────────────────────────────────────────── */}
+        <section className={cn(container, "grid gap-12 pb-16 pt-12 sm:pt-16 lg:grid-cols-[1fr_1.05fr] lg:items-center lg:gap-14 lg:pb-24 lg:pt-20")}>
           <motion.div
-            initial={{ opacity: 0, y: 30 }}
+            initial={{ opacity: 0, y: 12 }}
             animate={{ opacity: 1, y: 0 }}
-            transition={{ duration: 0.8, delay: 0.2 }}
-            className="p-3 bg-[var(--color-surface-2)] rounded-3xl border border-[var(--color-border)] shadow-2xl"
+            transition={{ duration: 0.4 }}
+            className="text-center lg:text-left"
           >
-            <div className="p-6 bg-[var(--color-surface)] rounded-2xl border border-[var(--color-border)] text-left space-y-6">
-              
-              {/* Interactive Showcase Tabs */}
-              <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4 border-b border-[var(--color-border)] pb-4">
-                <div className="flex items-center gap-2">
-                  <div className="w-3 h-3 rounded-full bg-[var(--color-primary)]" />
-                  <span className="text-lg font-black text-[var(--color-text-primary)]">Live Calm Coins Workspace</span>
+            <Badge variant="gold" className="px-3 py-1">
+              <ShieldCheck />
+              No bank connection needed
+            </Badge>
+            <h1 className="mt-5 text-4xl font-semibold leading-[1.1] tracking-tight text-fg sm:text-5xl lg:text-[56px]">
+              Budget from payday to payday, <span className="text-accent">calmly.</span>
+            </h1>
+            <p className="mx-auto mt-5 max-w-xl text-base text-fg-2 sm:text-lg lg:mx-0">
+              Calm Coins anchors your budget to the day you get paid, so you always know what&apos;s safe to spend. Envelopes,
+              debt payoff and subscriptions in one quiet place.
+            </p>
+            <div className="mt-8 flex flex-col gap-3 sm:flex-row sm:justify-center lg:justify-start">
+              <Button size="lg" asChild>
+                <Link href="/signup">
+                  Start budgeting free
+                  <ArrowRight />
+                </Link>
+              </Button>
+              <Button size="lg" variant="outline" asChild>
+                <Link href="/login">Sign in</Link>
+              </Button>
+            </div>
+            <ul className="mt-8 flex flex-wrap justify-center gap-x-5 gap-y-2 text-[13px] text-fg-2 lg:justify-start">
+              {["No credit card required", "Multi-currency", "Private by design"].map((t) => (
+                <li key={t} className="flex items-center gap-1.5">
+                  <Check className="size-4 text-positive" />
+                  {t}
+                </li>
+              ))}
+            </ul>
+          </motion.div>
+
+          {/* Interactive product preview */}
+          <motion.div
+            id="demo"
+            initial={{ opacity: 0, y: 16 }}
+            animate={{ opacity: 1, y: 0 }}
+            transition={{ duration: 0.5, delay: 0.1 }}
+            className="scroll-mt-24"
+          >
+            <div className="rounded-[28px] border border-line bg-surface-2 p-2 shadow-overlay sm:p-3">
+              <div className="rounded-[22px] border border-line bg-surface p-4 sm:p-5">
+                <div className="mb-4 flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+                  <div className="flex items-center gap-2 text-[13px] font-medium text-fg-2">
+                    <LayoutDashboard className="size-4 text-accent" />
+                    Preview
+                  </div>
+                  <SegmentedControl<PreviewTab>
+                    size="sm"
+                    layoutId="landing-preview"
+                    value={activeTab}
+                    onChange={setActiveTab}
+                    options={[
+                      { value: "overview", label: "Overview" },
+                      { value: "budget", label: "Budget" },
+                      { value: "debt", label: "Debts" },
+                      { value: "subs", label: "Subscriptions" },
+                    ]}
+                  />
                 </div>
 
-                <div className="flex items-center gap-1.5 p-1 bg-[var(--color-surface-2)] rounded-xl border border-[var(--color-border)] text-xs font-bold overflow-x-auto max-w-full">
-                  <button
-                    onClick={() => setActiveTab("overview")}
-                    className={`px-3 py-1.5 rounded-lg transition-all cursor-pointer ${
-                      activeTab === "overview"
-                        ? "bg-[var(--color-primary)] text-[var(--color-on-primary)] shadow-sm font-black"
-                        : "text-[var(--color-text-secondary)] hover:text-[var(--color-text-primary)]"
-                    }`}
-                  >
-                    📊 Executive Overview
-                  </button>
-                  <button
-                    onClick={() => setActiveTab("budget")}
-                    className={`px-3 py-1.5 rounded-lg transition-all cursor-pointer ${
-                      activeTab === "budget"
-                        ? "bg-[var(--color-primary)] text-[var(--color-on-primary)] shadow-sm font-black"
-                        : "text-[var(--color-text-secondary)] hover:text-[var(--color-text-primary)]"
-                    }`}
-                  >
-                    🗓️ Payday Budget
-                  </button>
-                  <button
-                    onClick={() => setActiveTab("debt")}
-                    className={`px-3 py-1.5 rounded-lg transition-all cursor-pointer ${
-                      activeTab === "debt"
-                        ? "bg-[var(--color-primary)] text-[var(--color-on-primary)] shadow-sm font-black"
-                        : "text-[var(--color-text-secondary)] hover:text-[var(--color-text-primary)]"
-                    }`}
-                  >
-                    🏔️ Debt Snowball
-                  </button>
-                  <button
-                    onClick={() => setActiveTab("subs")}
-                    className={`px-3 py-1.5 rounded-lg transition-all cursor-pointer ${
-                      activeTab === "subs"
-                        ? "bg-[var(--color-primary)] text-[var(--color-on-primary)] shadow-sm font-black"
-                        : "text-[var(--color-text-secondary)] hover:text-[var(--color-text-primary)]"
-                    }`}
-                  >
-                    ⚡ Subscriptions
-                  </button>
-                </div>
+                <motion.div
+                  key={activeTab}
+                  initial={{ opacity: 0, y: 4 }}
+                  animate={{ opacity: 1, y: 0 }}
+                  transition={{ duration: 0.2 }}
+                  className="min-h-[340px]"
+                >
+                  {activeTab === "overview" && <OverviewPreview />}
+                  {activeTab === "budget" && <BudgetPreview />}
+                  {activeTab === "debt" && <DebtPreview />}
+                  {activeTab === "subs" && <SubsPreview />}
+                </motion.div>
               </div>
-
-              {/* Tab 1: Executive Overview */}
-              {activeTab === "overview" && (
-                <motion.div initial={{ opacity: 0 }} animate={{ opacity: 1 }} className="space-y-6">
-                  <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
-                    <Card className="p-5 bg-[var(--color-surface-2)] border-[var(--color-border)]">
-                      <span className="text-xs font-bold text-[var(--color-text-secondary)] uppercase tracking-wider block">Safe-To-Spend Power</span>
-                      <span className="text-3xl font-black text-[var(--color-text-primary)] mt-1 block">€1,450.00</span>
-                      <span className="text-[11px] text-[var(--color-text-muted)] mt-2 block font-medium">After debt reserves & envelope allocations</span>
-                    </Card>
-                    <Card className="p-5 bg-[var(--color-surface-2)] border-[var(--color-border)]">
-                      <span className="text-xs font-bold text-[var(--color-text-secondary)] uppercase tracking-wider block">Payday Baseline Income</span>
-                      <span className="text-3xl font-black text-[var(--color-success)] mt-1 block">+€3,500.00</span>
-                      <span className="text-[11px] text-[var(--color-text-muted)] mt-2 block font-medium">Guaranteed monthly payday anchor</span>
-                    </Card>
-                    <Card className="p-5 bg-[var(--color-surface-2)] border-[var(--color-border)]">
-                      <span className="text-xs font-bold text-[var(--color-text-secondary)] uppercase tracking-wider block">Debt Payoff Reserve</span>
-                      <span className="text-3xl font-black text-[var(--color-error)] mt-1 block">−€850.00</span>
-                      <span className="text-[11px] text-[var(--color-text-muted)] mt-2 block font-medium">Snowball acceleration target</span>
-                    </Card>
-                  </div>
-                  <div className="p-4 rounded-xl bg-[var(--color-surface-2)] border border-[var(--color-border)] flex items-center justify-between">
-                    <div className="flex items-center gap-3">
-                      <TrendingUp className="w-5 h-5 text-[var(--color-primary)]" />
-                      <span className="text-xs font-bold text-[var(--color-text-primary)]">AI Financial Insight: Cashflow velocity is 18% higher than last payday cycle.</span>
-                    </div>
-                    <Link href="/dashboard" className="text-xs font-black text-[var(--color-primary)] hover:underline flex items-center gap-1">
-                      Open Dashboard <ChevronRight className="w-3.5 h-3.5" />
-                    </Link>
-                  </div>
-                </motion.div>
-              )}
-
-              {/* Tab 2: Payday Budget */}
-              {activeTab === "budget" && (
-                <motion.div initial={{ opacity: 0 }} animate={{ opacity: 1 }} className="space-y-4">
-                  <div className="text-xs font-bold text-[var(--color-text-secondary)] uppercase tracking-wider">Payday Envelope Allocations</div>
-                  <div className="space-y-3">
-                    {[
-                      { name: "Rent & Housing", spent: "€1,200.00", total: "€1,200.00", pct: 100, color: "bg-[var(--color-primary)]" },
-                      { name: "Groceries & Food", spent: "€320.00", total: "€500.00", pct: 64, color: "bg-[var(--color-success)]" },
-                      { name: "Discretionary & Leisure", spent: "€180.00", total: "€350.00", pct: 51, color: "bg-[var(--color-secondary)]" },
-                    ].map((env) => (
-                      <div key={env.name} className="p-3 bg-[var(--color-surface-2)] rounded-xl border border-[var(--color-border)] space-y-1.5">
-                        <div className="flex justify-between text-xs font-extrabold">
-                          <span className="text-[var(--color-text-primary)]">{env.name}</span>
-                          <span className="text-[var(--color-text-secondary)]">{env.spent} / {env.total}</span>
-                        </div>
-                        <div className="w-full h-2 bg-[var(--color-surface)] rounded-full overflow-hidden">
-                          <div className={`h-full ${env.color} rounded-full`} style={{ width: `${env.pct}%` }} />
-                        </div>
-                      </div>
-                    ))}
-                  </div>
-                  <div className="text-right">
-                    <Link href="/budget" className="text-xs font-black text-[var(--color-primary)] hover:underline inline-flex items-center gap-1">
-                      Manage All Envelopes <ChevronRight className="w-3.5 h-3.5" />
-                    </Link>
-                  </div>
-                </motion.div>
-              )}
-
-              {/* Tab 3: Debt Snowball */}
-              {activeTab === "debt" && (
-                <motion.div initial={{ opacity: 0 }} animate={{ opacity: 1 }} className="space-y-4">
-                  <div className="p-4 rounded-xl bg-[var(--color-surface-2)] border border-[var(--color-border)] flex flex-col sm:flex-row justify-between gap-3">
-                    <div>
-                      <span className="text-xs font-black text-[var(--color-primary)] uppercase tracking-wider block">Payoff Strategy Selected</span>
-                      <span className="text-lg font-black text-[var(--color-text-primary)]">Snowball Method (Psychological Wins)</span>
-                    </div>
-                    <div className="text-right">
-                      <span className="text-xs font-bold text-[var(--color-text-secondary)] block">Estimated Debt Free Date</span>
-                      <span className="text-lg font-black text-[var(--color-success)]">March 2027</span>
-                    </div>
-                  </div>
-                  <div className="space-y-2">
-                    <div className="p-3 bg-[var(--color-surface-2)] rounded-xl border border-[var(--color-border)] flex justify-between items-center text-xs font-bold">
-                      <div className="flex items-center gap-2">
-                        <Flame className="w-4 h-4 text-[var(--color-error)]" />
-                        <span>Credit Card Snowball Target</span>
-                      </div>
-                      <span className="text-[var(--color-error)]">€1,200 Balance • €150/mo Target</span>
-                    </div>
-                  </div>
-                  <div className="text-right">
-                    <Link href="/debts" className="text-xs font-black text-[var(--color-primary)] hover:underline inline-flex items-center gap-1">
-                      Open Snowball Calculator <ChevronRight className="w-3.5 h-3.5" />
-                    </Link>
-                  </div>
-                </motion.div>
-              )}
-
-              {/* Tab 4: Subscriptions */}
-              {activeTab === "subs" && (
-                <motion.div initial={{ opacity: 0 }} animate={{ opacity: 1 }} className="space-y-3">
-                  <div className="text-xs font-bold text-[var(--color-text-secondary)] uppercase tracking-wider">Active Monthly Subscriptions</div>
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                    <div className="p-3 bg-[var(--color-surface-2)] rounded-xl border border-[var(--color-border)] flex justify-between items-center text-xs font-bold">
-                      <span>Netflix Premium</span>
-                      <span className="text-[var(--color-primary)]">€17.99/mo</span>
-                    </div>
-                    <div className="p-3 bg-[var(--color-surface-2)] rounded-xl border border-[var(--color-border)] flex justify-between items-center text-xs font-bold">
-                      <span>Spotify Family</span>
-                      <span className="text-[var(--color-primary)]">€14.99/mo</span>
-                    </div>
-                  </div>
-                  <div className="text-right">
-                    <Link href="/subscriptions" className="text-xs font-black text-[var(--color-primary)] hover:underline inline-flex items-center gap-1">
-                      View Subscription Manager <ChevronRight className="w-3.5 h-3.5" />
-                    </Link>
-                  </div>
-                </motion.div>
-              )}
-
             </div>
           </motion.div>
         </section>
-      </section>
 
-      {/* Feature Grid Section */}
-      <section id="features" className="relative z-10 py-24 bg-[var(--color-surface-2)] border-t border-[var(--color-border)]">
-        <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
-          <div className="text-center space-y-4 max-w-3xl mx-auto mb-16">
-            <h2 className="text-xs font-black uppercase tracking-widest text-[var(--color-primary)]">Designed for Real Life</h2>
-            <h3 className="text-3xl sm:text-5xl font-black tracking-tight text-[var(--color-text-primary)]">
-              Core Pillars of Calm Coins
-            </h3>
-            <p className="text-[var(--color-text-secondary)] text-base font-medium">
-              Everything you need to master your cashflow with total confidence and zero third-party friction.
-            </p>
-          </div>
-
-          <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-8">
-            <Card className="p-8 bg-[var(--color-surface)] border-[var(--color-border)] hover:border-[var(--color-primary)] transition-all space-y-4">
-              <div className="w-12 h-12 rounded-2xl bg-[var(--color-primary-subtle)] text-[var(--color-primary)] flex items-center justify-center border border-[var(--color-border)]">
-                <Calendar className="w-6 h-6" />
-              </div>
-              <h4 className="text-xl font-extrabold text-[var(--color-text-primary)]">Payday-Anchored Budgeting</h4>
-              <p className="text-sm text-[var(--color-text-secondary)] leading-relaxed font-medium">
-                Align envelope allocations directly with your paycheck schedule rather than arbitrary calendar months.
-              </p>
-              <Link href="/budget" className="text-xs font-black text-[var(--color-primary)] hover:underline flex items-center gap-1 pt-2">
-                Learn about Payday Cycles <ChevronRight className="w-3.5 h-3.5" />
-              </Link>
-            </Card>
-
-            <Card className="p-8 bg-[var(--color-surface)] border-[var(--color-border)] hover:border-[var(--color-primary)] transition-all space-y-4">
-              <div className="w-12 h-12 rounded-2xl bg-[var(--color-secondary-subtle)] text-[var(--color-secondary-text)] flex items-center justify-center border border-[var(--color-border)]">
-                <Flame className="w-6 h-6" />
-              </div>
-              <h4 className="text-xl font-extrabold text-[var(--color-text-primary)]">Snowball & Avalanche Payoff</h4>
-              <p className="text-sm text-[var(--color-text-secondary)] leading-relaxed font-medium">
-                Compare psychological win strategies vs. interest minimization algorithms side-by-side.
-              </p>
-              <Link href="/debts" className="text-xs font-black text-[var(--color-primary)] hover:underline flex items-center gap-1 pt-2">
-                Open Debt Calculator <ChevronRight className="w-3.5 h-3.5" />
-              </Link>
-            </Card>
-
-            <Card className="p-8 bg-[var(--color-surface)] border-[var(--color-border)] hover:border-[var(--color-primary)] transition-all space-y-4">
-              <div className="w-12 h-12 rounded-2xl bg-[var(--color-primary-subtle)] text-[var(--color-primary)] flex items-center justify-center border border-[var(--color-border)]">
-                <Repeat className="w-6 h-6" />
-              </div>
-              <h4 className="text-xl font-extrabold text-[var(--color-text-primary)]">Commitments & Subscriptions</h4>
-              <p className="text-sm text-[var(--color-text-secondary)] leading-relaxed font-medium">
-                Track auto-renewing memberships and monthly fixed obligations before discretionary spending.
-              </p>
-              <Link href="/subscriptions" className="text-xs font-black text-[var(--color-primary)] hover:underline flex items-center gap-1 pt-2">
-                Explore Subscriptions <ChevronRight className="w-3.5 h-3.5" />
-              </Link>
-            </Card>
-
-            <Card className="p-8 bg-[var(--color-surface)] border-[var(--color-border)] hover:border-[var(--color-primary)] transition-all space-y-4">
-              <div className="w-12 h-12 rounded-2xl bg-[var(--color-surface-2)] text-[var(--color-text-primary)] flex items-center justify-center border border-[var(--color-border)]">
-                <Zap className="w-6 h-6" />
-              </div>
-              <h4 className="text-xl font-extrabold text-[var(--color-text-primary)]">Inline Quick Log & Shortcuts</h4>
-              <p className="text-sm text-[var(--color-text-secondary)] leading-relaxed font-medium">
-                Use `N` keyboard shortcuts or inline fast entry to log income and expenses in seconds.
-              </p>
-              <Link href="/transactions" className="text-xs font-black text-[var(--color-primary)] hover:underline flex items-center gap-1 pt-2">
-                See Transactions Log <ChevronRight className="w-3.5 h-3.5" />
-              </Link>
-            </Card>
-
-            <Card className="p-8 bg-[var(--color-surface)] border-[var(--color-border)] hover:border-[var(--color-primary)] transition-all space-y-4">
-              <div className="w-12 h-12 rounded-2xl bg-[var(--color-secondary-subtle)] text-[var(--color-secondary-text)] flex items-center justify-center border border-[var(--color-border)]">
-                <ShieldCheck className="w-6 h-6" />
-              </div>
-              <h4 className="text-xl font-extrabold text-[var(--color-text-primary)]">Zero Bank Scraping Privacy</h4>
-              <p className="text-sm text-[var(--color-text-secondary)] leading-relaxed font-medium">
-                No third-party bank aggregators, credential leaks, or broken sync connections. You control your data.
-              </p>
-              <Link href="/login" className="text-xs font-black text-[var(--color-primary)] hover:underline flex items-center gap-1 pt-2">
-                Privacy Protection <ChevronRight className="w-3.5 h-3.5" />
-              </Link>
-            </Card>
-
-            <Card className="p-8 bg-[var(--color-surface)] border-[var(--color-border)] hover:border-[var(--color-primary)] transition-all space-y-4">
-              <div className="w-12 h-12 rounded-2xl bg-[var(--color-primary-subtle)] text-[var(--color-primary)] flex items-center justify-center border border-[var(--color-border)]">
-                <TrendingUp className="w-6 h-6" />
-              </div>
-              <h4 className="text-xl font-extrabold text-[var(--color-text-primary)]">Automated Financial Insights</h4>
-              <p className="text-sm text-[var(--color-text-secondary)] leading-relaxed font-medium">
-                Intelligent alerts and cashflow velocity analysis to spot overspending before it occurs.
-              </p>
-              <Link href="/insights" className="text-xs font-black text-[var(--color-primary)] hover:underline flex items-center gap-1 pt-2">
-                View Insights Engine <ChevronRight className="w-3.5 h-3.5" />
-              </Link>
-            </Card>
-          </div>
-        </div>
-      </section>
-
-      {/* Why Calm Coins Comparison */}
-      <section id="why-calm" className="relative z-10 py-24 px-4 sm:px-6 lg:px-8 max-w-7xl mx-auto">
-        <div className="text-center space-y-4 max-w-3xl mx-auto mb-16">
-          <h2 className="text-xs font-black uppercase tracking-widest text-[var(--color-primary)]">The Calm Advantage</h2>
-          <h3 className="text-3xl sm:text-5xl font-black tracking-tight text-[var(--color-text-primary)]">
-            Why Choose Calm Coins?
-          </h3>
-          <p className="text-[var(--color-text-secondary)] text-base font-medium">
-            See how Calm Coins compares to traditional spreadsheets and clunky bank-syncing apps.
-          </p>
-        </div>
-
-        <div className="grid grid-cols-1 md:grid-cols-3 gap-8">
-          <Card className="p-8 bg-[var(--color-surface-2)] border-[var(--color-border)] space-y-4 opacity-75">
-            <span className="text-xs font-black text-[var(--color-text-muted)] uppercase tracking-wider">Traditional Method</span>
-            <h4 className="text-xl font-bold text-[var(--color-text-primary)]">Manual Spreadsheets</h4>
-            <ul className="space-y-3 text-xs text-[var(--color-text-secondary)] font-medium">
-              <li className="flex items-start gap-2">❌ Broken Excel formulas & manual entry errors</li>
-              <li className="flex items-start gap-2">❌ No payday cycle anchoring</li>
-              <li className="flex items-start gap-2">❌ Mobile access is clunky and frustrating</li>
-            </ul>
-          </Card>
-
-          <Card className="p-8 bg-[var(--color-surface-2)] border-[var(--color-border)] space-y-4 opacity-75">
-            <span className="text-xs font-black text-[var(--color-text-muted)] uppercase tracking-wider">Clunky Apps</span>
-            <h4 className="text-xl font-bold text-[var(--color-text-primary)]">Bank Scraping Apps</h4>
-            <ul className="space-y-3 text-xs text-[var(--color-text-secondary)] font-medium">
-              <li className="flex items-start gap-2">❌ Frequent bank login disconnections</li>
-              <li className="flex items-start gap-2">❌ High monthly subscription costs ($15+/mo)</li>
-              <li className="flex items-start gap-2">❌ Privacy risks & credentials stored with 3rd parties</li>
-            </ul>
-          </Card>
-
-          <Card className="p-8 bg-[var(--color-surface)] border-2 border-[var(--color-primary)] shadow-2xl space-y-4 relative">
-            <Badge className="absolute -top-3.5 right-6 bg-[var(--color-primary)] text-[var(--color-on-primary)] font-black text-[10px]">
-              RECOMMENDED
-            </Badge>
-            <span className="text-xs font-black text-[var(--color-primary)] uppercase tracking-wider">Modern Workspace</span>
-            <h4 className="text-xl font-black text-[var(--color-text-primary)]">Calm Coins</h4>
-            <ul className="space-y-3 text-xs text-[var(--color-text-primary)] font-bold">
-              <li className="flex items-center gap-2">
-                <Check className="w-4 h-4 text-[var(--color-success)] shrink-0" />
-                <span>Payday-anchored zero-based envelope budget</span>
-              </li>
-              <li className="flex items-center gap-2">
-                <Check className="w-4 h-4 text-[var(--color-success)] shrink-0" />
-                <span>100% Privacy — Zero bank login scraping</span>
-              </li>
-              <li className="flex items-center gap-2">
-                <Check className="w-4 h-4 text-[var(--color-success)] shrink-0" />
-                <span>Integer-based multi-currency math engine</span>
-              </li>
-              <li className="flex items-center gap-2">
-                <Check className="w-4 h-4 text-[var(--color-success)] shrink-0" />
-                <span>Side-by-side Debt Snowball vs Avalanche</span>
-              </li>
-            </ul>
-          </Card>
-        </div>
-      </section>
-
-      {/* Pricing Section */}
-      <section id="pricing" className="relative z-10 py-24 bg-[var(--color-surface-2)] border-t border-[var(--color-border)]">
-        <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
-          <div className="text-center space-y-4 max-w-3xl mx-auto mb-16">
-            <h2 className="text-xs font-black uppercase tracking-widest text-[var(--color-primary)]">Simple Plans</h2>
-            <h3 className="text-3xl sm:text-5xl font-black tracking-tight text-[var(--color-text-primary)]">
-              Transparent Pricing for Everyone
-            </h3>
-            <p className="text-[var(--color-text-secondary)] text-base font-medium">
-              Start budgeting completely free. Upgrade anytime to unlock advanced intelligence modules.
-            </p>
-          </div>
-
-          <div className="grid grid-cols-1 md:grid-cols-2 gap-8 max-w-4xl mx-auto">
-            {/* Free Tier Card */}
-            <Card className="p-8 bg-[var(--color-surface)] border-[var(--color-border)] flex flex-col justify-between space-y-6">
-              <div className="space-y-4">
-                <Badge className="bg-[var(--color-surface-2)] text-[var(--color-text-secondary)] border-[var(--color-border)]">FREE PLAN</Badge>
-                <div className="flex items-baseline gap-1">
-                  <span className="text-4xl font-black text-[var(--color-text-primary)]">€0</span>
-                  <span className="text-xs text-[var(--color-text-secondary)] font-semibold">/ forever</span>
+        {/* ── Features ────────────────────────────────────────────── */}
+        <section id="features" className="scroll-mt-16 border-y border-line bg-surface-2/60 py-16 sm:py-24">
+          <div className={container}>
+            <SectionIntro
+              eyebrow="Features"
+              title="Everything you need, nothing you don't"
+              body="Simple tools to plan your cashflow with confidence, without handing over your bank login."
+            />
+            <div className="reveal mt-12 grid gap-4 sm:grid-cols-2 lg:grid-cols-3 lg:gap-5">
+              {features.map((f) => (
+                <div
+                  key={f.title}
+                  className="group flex flex-col rounded-card border border-line bg-surface p-5 shadow-card transition-colors hover:border-line-strong sm:p-6"
+                >
+                  <IconTile icon={f.icon} tone={f.tone} className="size-10" />
+                  <h3 className="mt-4 text-[15px] font-semibold tracking-tight text-fg">{f.title}</h3>
+                  <p className="mt-1.5 flex-1 text-sm text-fg-2">{f.body}</p>
+                  <Link
+                    href={f.href}
+                    className="mt-4 inline-flex items-center gap-1 text-[13px] font-medium text-accent hover:underline"
+                  >
+                    {f.cta}
+                    <ChevronRight className="size-3.5 transition-transform group-hover:translate-x-0.5" />
+                  </Link>
                 </div>
-                <p className="text-xs text-[var(--color-text-secondary)] font-medium">
-                  Essential tools to take control of your payday cashflow and pay off debt.
-                </p>
-                <ul className="space-y-2.5 text-xs font-bold text-[var(--color-text-primary)] pt-2">
-                  <li className="flex items-center gap-2">
-                    <Check className="w-4 h-4 text-[var(--color-success)]" />
-                    <span>Payday-Anchored Budgeting & Envelopes</span>
-                  </li>
-                  <li className="flex items-center gap-2">
-                    <Check className="w-4 h-4 text-[var(--color-success)]" />
-                    <span>Debt Snowball Payoff Calculator</span>
-                  </li>
-                  <li className="flex items-center gap-2">
-                    <Check className="w-4 h-4 text-[var(--color-success)]" />
-                    <span>Recurring Subscriptions Tracker</span>
-                  </li>
+              ))}
+            </div>
+          </div>
+        </section>
+
+        {/* ── How it works ────────────────────────────────────────── */}
+        <section id="how-it-works" className="scroll-mt-16 py-16 sm:py-24">
+          <div className={container}>
+            <SectionIntro eyebrow="How it works" title="Three steps to a calmer month" />
+            <ol className="reveal mt-12 grid gap-4 md:grid-cols-3 md:gap-6">
+              {steps.map((s, i) => (
+                <li key={s.title} className="relative rounded-card border border-line bg-surface p-5 shadow-card sm:p-6">
+                  <div className="flex items-center gap-3">
+                    <span className="num grid size-8 place-items-center rounded-full bg-primary text-[13px] font-semibold text-on-primary">
+                      {i + 1}
+                    </span>
+                    <s.icon className="size-5 text-fg-3" />
+                  </div>
+                  <h3 className="mt-4 text-[15px] font-semibold tracking-tight text-fg">{s.title}</h3>
+                  <p className="mt-1.5 text-sm text-fg-2">{s.body}</p>
+                </li>
+              ))}
+            </ol>
+          </div>
+        </section>
+
+        {/* ── Comparison ──────────────────────────────────────────── */}
+        <section id="why-calm" className="scroll-mt-16 border-y border-line bg-surface-2/60 py-16 sm:py-24">
+          <div className={container}>
+            <SectionIntro
+              eyebrow="Why Calm Coins"
+              title="A better fit than spreadsheets or bank-sync apps"
+              body="See how Calm Coins compares to traditional spreadsheets and bank-syncing apps."
+            />
+            <div className="reveal mt-12 grid gap-4 md:grid-cols-3 md:items-stretch lg:gap-5">
+              <CompareCard
+                label="Traditional method"
+                title="Manual spreadsheets"
+                items={[
+                  "Broken formulas and manual entry errors",
+                  "No payday cycle anchoring",
+                  "Clunky and frustrating on mobile",
+                ]}
+              />
+              <CompareCard
+                label="Bank-sync apps"
+                title="Bank scraping apps"
+                items={[
+                  "Frequent bank login disconnections",
+                  "High subscription costs ($15+/mo)",
+                  "Credentials stored with third parties",
+                ]}
+              />
+              <div className="relative flex flex-col rounded-card border-2 border-primary bg-surface p-5 shadow-raised sm:p-6">
+                <Badge className="absolute -top-3 right-5 bg-primary text-on-primary">Recommended</Badge>
+                <span className="eyebrow !text-accent">Calm Coins</span>
+                <h3 className="mt-1 text-lg font-semibold tracking-tight text-fg">Payday-first budgeting</h3>
+                <ul className="mt-4 space-y-3 text-sm text-fg">
+                  {[
+                    "Payday-anchored, zero-based envelope budget",
+                    "Private: no bank login scraping",
+                    "Exact integer multi-currency maths",
+                    "Debt snowball vs avalanche, side by side",
+                  ].map((t) => (
+                    <li key={t} className="flex items-start gap-2.5">
+                      <span className="mt-0.5 grid size-5 shrink-0 place-items-center rounded-full bg-positive-subtle text-positive">
+                        <Check className="size-3.5" />
+                      </span>
+                      {t}
+                    </li>
+                  ))}
                 </ul>
               </div>
-              <Link href="/signup">
-                <Button className="w-full bg-[var(--color-surface-2)] hover:bg-[var(--color-surface)] text-[var(--color-text-primary)] border border-[var(--color-border)] font-extrabold h-12 cursor-pointer">
-                  Get Started Free
-                </Button>
-              </Link>
-            </Card>
+            </div>
+          </div>
+        </section>
 
-            {/* Pro Tier Card */}
-            <Card className="p-8 bg-[var(--color-surface)] border-2 border-[var(--color-primary)] shadow-2xl flex flex-col justify-between space-y-6 relative overflow-hidden">
-              <div className="space-y-4">
-                <div className="flex items-center justify-between">
-                  <Badge className="bg-[var(--color-primary-subtle)] text-[var(--color-primary)] border-[var(--color-border)] font-black">PRO PLAN ⚡</Badge>
-                  <span className="text-[10px] font-black uppercase text-[var(--color-primary)] tracking-wider">POPULAR</span>
+        {/* ── Free forever + support ─────────────────────────────── */}
+        <section id="free" className="scroll-mt-16 py-16 sm:py-24">
+          <div className={container}>
+            <SectionIntro
+              eyebrow="Pricing? None."
+              title="Free forever. Every feature."
+              body="No paid plans, no ads, no selling your data. Calm Coins runs on coffee — donated by people who find it useful."
+            />
+            <div className="reveal mx-auto mt-12 grid max-w-5xl gap-4 lg:grid-cols-[1fr_1.4fr] lg:gap-6">
+              <div className="flex flex-col rounded-card border-2 border-accent/40 bg-surface p-6 shadow-raised sm:p-8">
+                <Badge variant="positive" className="self-start">For everyone</Badge>
+                <div className="mt-4 flex items-baseline gap-2">
+                  <span className="num text-5xl font-semibold tracking-tight text-fg">€0</span>
+                  <span className="text-sm text-fg-3">forever</span>
                 </div>
-                <div className="flex items-baseline gap-1">
-                  <span className="text-4xl font-black text-[var(--color-text-primary)]">€4.99</span>
-                  <span className="text-xs text-[var(--color-text-secondary)] font-semibold">/ month</span>
-                </div>
-                <p className="text-xs text-[var(--color-text-secondary)] font-medium">
-                  Complete feature suite with AI Insights, Multi-Currency FX, and Sinking Funds.
-                </p>
-                <ul className="space-y-2.5 text-xs font-bold text-[var(--color-text-primary)] pt-2">
-                  <li className="flex items-center gap-2">
-                    <Check className="w-4 h-4 text-[var(--color-primary)]" />
-                    <span>All Free Plan Features</span>
-                  </li>
-                  <li className="flex items-center gap-2">
-                    <Check className="w-4 h-4 text-[var(--color-primary)]" />
-                    <span>Automated AI Financial Insights Engine</span>
-                  </li>
-                  <li className="flex items-center gap-2">
-                    <Check className="w-4 h-4 text-[var(--color-primary)]" />
-                    <span>150+ Multi-Currency FX Conversion</span>
-                  </li>
-                  <li className="flex items-center gap-2">
-                    <Check className="w-4 h-4 text-[var(--color-primary)]" />
-                    <span>Sinking Funds & Savings Goals</span>
-                  </li>
-                  <li className="flex items-center gap-2">
-                    <Check className="w-4 h-4 text-[var(--color-primary)]" />
-                    <span>Attachment Vault & Receipt Storage</span>
-                  </li>
+                <ul className="mt-6 space-y-2.5">
+                  {[
+                    "Payday-anchored budgeting and envelopes",
+                    "Debt snowball and avalanche planner",
+                    "Subscriptions and recurring bills",
+                    "Spending insights",
+                    "150+ currencies",
+                    "Light and dark mode, on any device",
+                  ].map((f) => (
+                    <li key={f} className="flex items-start gap-2.5 text-sm text-fg">
+                      <Check className="mt-0.5 size-4 shrink-0 text-positive" />
+                      {f}
+                    </li>
+                  ))}
                 </ul>
-              </div>
-              <Link href="/signup">
-                <Button className="w-full bg-[var(--color-primary)] hover:bg-[var(--color-primary-hover)] text-[var(--color-on-primary)] font-black h-12 shadow-lg cursor-pointer">
-                  Upgrade to Pro ⚡
+                <Button asChild size="lg" className="mt-8">
+                  <Link href="/signup">
+                    Start budgeting free <ArrowRight />
+                  </Link>
                 </Button>
+              </div>
+
+              <div id="support" className="scroll-mt-16 flex flex-col gap-4 rounded-card border border-line bg-surface-2/60 p-6 sm:p-8">
+                <div>
+                  <p className="text-[15px] font-semibold text-fg">Like it? Fuel the dev.</p>
+                  <p className="mt-1 text-sm text-fg-2">
+                    Totally optional, and it doesn&apos;t unlock anything — everyone gets the same app.
+                  </p>
+                </div>
+                <DonationTiers className="sm:grid-cols-2 lg:grid-cols-2" />
+                <DonateButton className="self-start">Buy me a coffee</DonateButton>
+              </div>
+            </div>
+          </div>
+        </section>
+
+        {/* ── FAQ ─────────────────────────────────────────────────── */}
+        <section className="border-t border-line bg-surface-2/60 py-16 sm:py-24">
+          <div className={cn(container, "max-w-3xl")}>
+            <SectionIntro eyebrow="FAQ" title="Questions, answered" />
+            <div className="mt-10 divide-y divide-line overflow-hidden rounded-card border border-line bg-surface shadow-card">
+              {faqs.map((f) => (
+                <details key={f.q} className="group">
+                  <summary className="flex cursor-pointer list-none items-center justify-between gap-4 px-5 py-4 text-sm font-medium text-fg transition-colors hover:bg-surface-2 [&::-webkit-details-marker]:hidden">
+                    {f.q}
+                    <ChevronRight className="size-4 shrink-0 text-fg-3 transition-transform group-open:rotate-90" />
+                  </summary>
+                  <p className="px-5 pb-4 text-sm text-fg-2">{f.a}</p>
+                </details>
+              ))}
+            </div>
+          </div>
+        </section>
+
+        {/* ── Closing CTA ─────────────────────────────────────────── */}
+        <section className={cn(container, "reveal py-16 sm:py-24")}>
+          <div className="hero-surface relative overflow-hidden rounded-3xl px-6 py-12 text-center shadow-raised sm:px-12 sm:py-16">
+            <h2 className="text-3xl font-semibold tracking-tight sm:text-4xl">Take control of your cashflow today</h2>
+            <p className="mx-auto mt-3 max-w-xl text-base text-white/75">
+              Plan from payday to payday, with exact numbers and no bank connection.
+            </p>
+            <div className="mt-8 flex flex-col justify-center gap-3 sm:flex-row">
+              <Button size="lg" variant="gold" asChild>
+                <Link href="/signup">
+                  Create free account
+                  <ArrowRight />
+                </Link>
+              </Button>
+              <Button
+                size="lg"
+                variant="ghost"
+                asChild
+                className="text-white ring-1 ring-white/25 hover:bg-white/10 hover:text-white"
+              >
+                <Link href="/login">Sign in</Link>
+              </Button>
+            </div>
+          </div>
+        </section>
+      </main>
+
+      {/* ── Footer ──────────────────────────────────────────────────── */}
+      <footer className="border-t border-line bg-surface">
+        <div className={cn(container, "flex flex-col gap-8 py-10 md:flex-row md:items-start md:justify-between")}>
+          <div className="max-w-xs">
+            <Logo />
+            <p className="mt-3 text-[13px] text-fg-2">Calm, payday-anchored budgeting. No bank connection needed.</p>
+          </div>
+          <div className="grid grid-cols-2 gap-x-12 gap-y-2 text-[13px] sm:grid-cols-3">
+            {(
+              [
+                ["/login", "Sign in"],
+                ["/signup", "Create account"],
+                ["/dashboard", "Dashboard"],
+                ["/budget", "Budget"],
+                ["/debts", "Debt snowball"],
+                ["/subscriptions", "Subscriptions"],
+                ["/insights", "Insights"],
+                ["/accounts", "Accounts"],
+                ["/settings", "Settings"],
+                ["/support", "Support Calm Coins"],
+              ] as [Route, string][]
+            ).map(([href, label]) => (
+              <Link key={href} href={href} className="py-1 text-fg-2 transition-colors hover:text-fg">
+                {label}
               </Link>
-            </Card>
+            ))}
           </div>
         </div>
-      </section>
-
-      {/* CTA Bottom Banner */}
-      <section className="relative z-10 py-20 px-4 sm:px-6 lg:px-8 max-w-7xl mx-auto text-center">
-        <div className="p-12 rounded-3xl bg-[var(--color-surface-2)] border border-[var(--color-border)] shadow-2xl relative overflow-hidden space-y-6">
-          <h3 className="text-3xl sm:text-5xl font-black text-[var(--color-text-primary)] tracking-tight">
-            Take Control of Your Cashflow Today.
-          </h3>
-          <p className="text-[var(--color-text-secondary)] text-base max-w-xl mx-auto font-medium">
-            Join thousands managing money intentionally with payday anchoring and exact integer precision.
+        <div className="border-t border-line">
+          <p className={cn(container, "py-5 text-xs text-fg-3")}>
+            © {new Date().getFullYear()} Calm Coins. Free forever, powered by coffee.
           </p>
-
-          <div className="flex flex-col sm:flex-row justify-center gap-4 pt-4">
-            <Link href="/signup">
-              <Button size="lg" className="w-full sm:w-auto bg-[var(--color-primary)] hover:bg-[var(--color-primary-hover)] text-[var(--color-on-primary)] font-black text-base h-13 px-9 shadow-lg cursor-pointer">
-                Create Free Account
-              </Button>
-            </Link>
-            <Link href="/login">
-              <Button size="lg" variant="outline" className="w-full sm:w-auto border-[var(--color-border)] bg-[var(--color-surface)] text-[var(--color-text-primary)] font-extrabold text-base h-13 px-8 cursor-pointer">
-                Sign In to Workspace
-              </Button>
-            </Link>
-          </div>
-        </div>
-      </section>
-
-      {/* Footer */}
-      <footer className="relative z-10 border-t border-[var(--color-border)] py-12 bg-[var(--color-surface)] text-[var(--color-text-secondary)] text-xs">
-        <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 flex flex-col md:flex-row items-center justify-between gap-6">
-          <div className="flex items-center gap-3">
-            <img src="/horizontal-light.svg" alt="Calm Coins" className="h-7 w-auto dark:hidden" />
-            <img src="/horizontal-dark.svg" alt="Calm Coins" className="h-7 w-auto hidden dark:block" />
-          </div>
-
-          <div className="flex flex-wrap items-center justify-center gap-6 font-bold">
-            <Link href="/login" className="hover:text-[var(--color-primary)] transition-colors">Sign In</Link>
-            <Link href="/signup" className="hover:text-[var(--color-primary)] transition-colors">Create Account</Link>
-            <Link href="/dashboard" className="hover:text-[var(--color-primary)] transition-colors">Dashboard</Link>
-            <Link href="/budget" className="hover:text-[var(--color-primary)] transition-colors">Budget</Link>
-            <Link href="/debts" className="hover:text-[var(--color-primary)] transition-colors">Debt Snowball</Link>
-            <Link href="/subscriptions" className="hover:text-[var(--color-primary)] transition-colors">Subscriptions</Link>
-            <Link href="/insights" className="hover:text-[var(--color-primary)] transition-colors">Insights</Link>
-            <Link href="/accounts" className="hover:text-[var(--color-primary)] transition-colors">Accounts</Link>
-            <Link href="/settings" className="hover:text-[var(--color-primary)] transition-colors">Settings</Link>
-            <Link href="/admin" className="hover:text-[var(--color-primary)] transition-colors">Backoffice Admin</Link>
-          </div>
-
-          <p className="text-[var(--color-text-muted)]">© {new Date().getFullYear()} Calm Coins Inc. All rights reserved.</p>
         </div>
       </footer>
+    </div>
+  );
+}
+
+/* ── Sections ─────────────────────────────────────────────────────────── */
+
+function SectionIntro({ eyebrow, title, body }: { eyebrow: string; title: string; body?: string | undefined }) {
+  return (
+    <div className="mx-auto max-w-2xl text-center">
+      <span className="eyebrow !text-accent">{eyebrow}</span>
+      <h2 className="mt-2 text-[28px] font-semibold leading-tight tracking-tight text-fg sm:text-4xl">{title}</h2>
+      {body && <p className="mt-3 text-base text-fg-2">{body}</p>}
+    </div>
+  );
+}
+
+function CompareCard({ label, title, items }: { label: string; title: string; items: string[] }) {
+  return (
+    <div className="flex flex-col rounded-card border border-line bg-surface p-5 shadow-card sm:p-6">
+      <span className="eyebrow">{label}</span>
+      <h3 className="mt-1 text-lg font-semibold tracking-tight text-fg">{title}</h3>
+      <ul className="mt-4 space-y-3 text-sm text-fg-2">
+        {items.map((t) => (
+          <li key={t} className="flex items-start gap-2.5">
+            <span className="mt-0.5 grid size-5 shrink-0 place-items-center rounded-full bg-surface-2 text-fg-3">
+              <X className="size-3.5" />
+            </span>
+            {t}
+          </li>
+        ))}
+      </ul>
+    </div>
+  );
+}
+
+function PreviewRow({
+  icon,
+  tone,
+  title,
+  sub,
+  amount,
+  amountClass,
+}: {
+  icon: LucideIcon;
+  tone: "primary" | "gold" | "positive" | "negative" | "info" | "neutral" | "warning";
+  title: string;
+  sub: string;
+  amount: string;
+  amountClass?: string | undefined;
+}) {
+  return (
+    <div className="flex items-center gap-3 py-2.5">
+      <IconTile icon={icon} tone={tone} />
+      <div className="min-w-0 flex-1">
+        <p className="truncate text-sm font-medium text-fg">{title}</p>
+        <p className="truncate text-xs text-fg-3">{sub}</p>
+      </div>
+      <span className={cn("num text-sm font-medium text-fg", amountClass)}>{amount}</span>
+    </div>
+  );
+}
+
+function PreviewLink({ href, children }: { href: Route; children: React.ReactNode }) {
+  return (
+    <Link href={href} className="inline-flex items-center gap-1 text-[13px] font-medium text-accent hover:underline">
+      {children}
+      <ChevronRight className="size-3.5" />
+    </Link>
+  );
+}
+
+function OverviewPreview() {
+  return (
+    <div className="space-y-3">
+      <div className="hero-surface relative overflow-hidden rounded-2xl p-5 shadow-raised">
+        <div className="flex items-center gap-2 text-[13px] font-medium text-white/75">
+          <ShieldCheck className="size-4" />
+          Safe to spend this cycle
+        </div>
+        <p className="num mt-1.5 text-[40px] font-semibold leading-none tracking-tight">€1,450.00</p>
+        <div className="mt-4 flex h-2 overflow-hidden rounded-full bg-white/10">
+          <span className="bg-[#ff9a9f]" style={{ width: "24%" }} />
+          <span className="bg-[#e3c67f]" style={{ width: "34%" }} />
+          <span className="bg-white" style={{ width: "42%" }} />
+        </div>
+        <p className="mt-2.5 text-xs text-white/70">12 days until payday · after debt reserves and envelopes</p>
+      </div>
+      <div className="divide-y divide-line rounded-2xl border border-line px-4">
+        <PreviewRow icon={Wallet} tone="positive" title="Payday income" sub="Monthly, on the 25th" amount="+€3,500.00" amountClass="text-positive" />
+        <PreviewRow icon={Flame} tone="warning" title="Debt payoff reserve" sub="Snowball target" amount="€850.00" />
+        <PreviewRow icon={TrendingUp} tone="info" title="Spending pace" sub="18% lower than last cycle" amount="On track" amountClass="text-positive" />
+      </div>
+      <div className="text-right">
+        <PreviewLink href="/dashboard">Open dashboard</PreviewLink>
+      </div>
+    </div>
+  );
+}
+
+function BudgetPreview() {
+  const envelopes = [
+    { name: "Rent and housing", spent: "€1,200.00", total: "€1,200.00", pct: 100, color: "var(--chart-1)" },
+    { name: "Groceries", spent: "€320.00", total: "€500.00", pct: 64, color: "var(--chart-3)" },
+    { name: "Leisure", spent: "€180.00", total: "€350.00", pct: 51, color: "var(--chart-2)" },
+    { name: "Transport", spent: "€62.00", total: "€120.00", pct: 52, color: "var(--chart-4)" },
+  ];
+  return (
+    <div className="space-y-3">
+      <p className="text-[13px] font-medium text-fg-2">Envelopes this payday cycle</p>
+      <div className="space-y-2">
+        {envelopes.map((e) => (
+          <div key={e.name} className="rounded-xl border border-line p-3">
+            <div className="flex items-center justify-between gap-3 text-sm">
+              <span className="flex items-center gap-2 font-medium text-fg">
+                <span className="size-2 rounded-full" style={{ backgroundColor: e.color }} />
+                {e.name}
+              </span>
+              <span className="num text-[13px] text-fg-2">
+                {e.spent} <span className="text-fg-3">/ {e.total}</span>
+              </span>
+            </div>
+            <ProgressBar value={e.pct} className="mt-2.5" />
+          </div>
+        ))}
+      </div>
+      <div className="text-right">
+        <PreviewLink href="/budget">Manage envelopes</PreviewLink>
+      </div>
+    </div>
+  );
+}
+
+function DebtPreview() {
+  return (
+    <div className="space-y-3">
+      <div className="flex flex-col justify-between gap-3 rounded-2xl bg-surface-2 p-4 sm:flex-row sm:items-center">
+        <div>
+          <p className="text-xs text-fg-3">Strategy</p>
+          <p className="text-[15px] font-semibold text-fg">Snowball (quick wins first)</p>
+        </div>
+        <div className="sm:text-right">
+          <p className="text-xs text-fg-3">Debt-free by</p>
+          <p className="text-[15px] font-semibold text-positive">March 2027</p>
+        </div>
+      </div>
+      <div className="divide-y divide-line rounded-2xl border border-line px-4">
+        <PreviewRow icon={Flame} tone="negative" title="Credit card" sub="Target · €150/mo" amount="€1,200" />
+        <PreviewRow icon={Wallet} tone="neutral" title="Car loan" sub="Minimum · €210/mo" amount="€6,480" />
+      </div>
+      <div className="space-y-1.5 rounded-2xl border border-line p-4">
+        <div className="flex justify-between text-[13px]">
+          <span className="text-fg-2">Paid off so far</span>
+          <span className="num font-medium text-fg">38%</span>
+        </div>
+        <ProgressBar value={38} tone="positive" />
+      </div>
+      <div className="text-right">
+        <PreviewLink href="/debts">Open snowball calculator</PreviewLink>
+      </div>
+    </div>
+  );
+}
+
+function SubsPreview() {
+  return (
+    <div className="space-y-3">
+      <div className="flex items-center justify-between rounded-2xl bg-surface-2 p-4">
+        <div>
+          <p className="text-xs text-fg-3">Monthly commitments</p>
+          <p className="num text-[22px] font-semibold tracking-tight text-fg">€44.97</p>
+        </div>
+        <Badge variant="info">
+          <Repeat />3 active
+        </Badge>
+      </div>
+      <div className="divide-y divide-line rounded-2xl border border-line px-4">
+        <PreviewRow icon={Repeat} tone="primary" title="Netflix Premium" sub="Renews on the 3rd" amount="€17.99/mo" />
+        <PreviewRow icon={Repeat} tone="positive" title="Spotify Family" sub="Renews on the 14th" amount="€14.99/mo" />
+        <PreviewRow icon={Lock} tone="gold" title="Password manager" sub="Renews on the 20th" amount="€11.99/mo" />
+      </div>
+      <div className="text-right">
+        <PreviewLink href="/subscriptions">View subscriptions</PreviewLink>
+      </div>
     </div>
   );
 }

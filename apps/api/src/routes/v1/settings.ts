@@ -8,8 +8,8 @@ import { z } from "zod";
 const UpdateSettingsSchema = z.object({
   currency: z.string().optional(),
   baseCurrency: z.string().optional(),
-  paydayStartDay: z.number().int().min(1).max(31).optional(),
-  paydayAnchorDay: z.number().int().min(1).max(31).optional(),
+  paydayStartDay: z.number().int().min(1).max(28).optional(),
+  paydayAnchorDay: z.number().int().min(1).max(28).optional(),
   baselineIncomeMinor: z.coerce.bigint().optional(),
   locale: z.string().optional(),
 });

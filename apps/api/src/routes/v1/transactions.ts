@@ -29,6 +29,18 @@ const CreateTransactionSchema = z.object({
 
 const UpdateTransactionSchema = CreateTransactionSchema.partial();
 
+/** True when the account exists and belongs to the user (prevents logging against someone else's account). */
+async function ownsAccount(userId: string, accountId: string) {
+  const [acc] = await db
+    .select({ id: ledgerAccounts.id })
+    .from(ledgerAccounts)
+    .where(and(eq(ledgerAccounts.id, accountId), eq(ledgerAccounts.userId, userId)))
+    .limit(1);
+  return !!acc;
+}
+
+const ACCOUNT_NOT_FOUND = { error: { code: "NOT_FOUND", message: "Account not found." } };
+
 export async function transactionsRoutes(app: FastifyInstance) {
   app.addHook("preHandler", requireAuth);
 
@@ -87,6 +99,10 @@ export async function transactionsRoutes(app: FastifyInstance) {
     const headerIdempotencyKey = req.headers["x-idempotency-key"] as string | undefined;
     const body = CreateTransactionSchema.parse(req.body);
     const key = headerIdempotencyKey || body.idempotencyKey;
+
+    if (!(await ownsAccount(authReq.user.id, body.accountId))) {
+      return reply.status(404).send(ACCOUNT_NOT_FOUND);
+    }
 
     if (key) {
       // Check existing idempotency key
@@ -151,6 +167,10 @@ export async function transactionsRoutes(app: FastifyInstance) {
     const authReq = req as AuthenticatedRequest;
     const { id } = req.params as { id: string };
     const body = UpdateTransactionSchema.parse(req.body);
+
+    if (body.accountId && !(await ownsAccount(authReq.user.id, body.accountId))) {
+      return reply.status(404).send(ACCOUNT_NOT_FOUND);
+    }
 
     const [updated] = await db
       .update(transactions)
