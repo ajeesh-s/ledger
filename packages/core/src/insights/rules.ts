@@ -25,7 +25,8 @@ export const overbudgetRiskRule: InsightRule<FinancialSummaryInput> = {
   evaluate(input) {
     const overCategories = input.categorySpends.filter((c) => {
       if (c.budgetedMinor <= 0n) return false;
-      return c.spentMinor >= c.budgetedMinor;
+      // Spending exactly the budget is on target, not over (matches the Budget page).
+      return c.spentMinor > c.budgetedMinor;
     });
 
     if (overCategories.length === 0) return null;

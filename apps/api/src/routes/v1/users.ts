@@ -1,7 +1,7 @@
 // apps/api/src/routes/v1/users.ts — User Profile & Preferences Settings API
 
 import type { FastifyInstance } from "fastify";
-import { db, users, userModules, subscriptions, ledgerAccounts, eq, and } from "@ledger/db";
+import { db, users, userModules, ledgerAccounts, eq, and } from "@ledger/db";
 import { requireAuth, type AuthenticatedRequest } from "../../middleware/auth.js";
 import { z } from "zod";
 
@@ -14,12 +14,8 @@ const UpdateUserSchema = z.object({
 });
 
 const ModuleToggleSchema = z.object({
-  moduleKey: z.enum(["debt", "goals", "sinking_funds", "reports", "insights", "multi_currency", "attachments"]),
+  moduleKey: z.enum(["debt", "subscriptions", "goals", "sinking_funds", "reports", "insights", "multi_currency", "attachments"]),
   isEnabled: z.boolean(),
-});
-
-const PlanUpdateSchema = z.object({
-  planTier: z.enum(["free", "pro"]),
 });
 
 export async function usersRoutes(app: FastifyInstance) {
@@ -49,28 +45,13 @@ export async function usersRoutes(app: FastifyInstance) {
       modules = [];
     }
 
-    // Get plan tier — always read from subscriptions table (source of truth)
-    let planTier: "free" | "pro" = "free";
-    try {
-      const [sub] = await db
-        .select()
-        .from(subscriptions)
-        .where(eq(subscriptions.userId, authReq.user.id))
-        .limit(1);
-      if (sub?.plan === "pro") {
-        planTier = "pro";
-      }
-    } catch (_) {}
-
-    const isPro = planTier === "pro";
+    // Calm Coins is completely free: every module is on unless the user switched it off.
     const moduleKeys = ["debt", "subscriptions", "insights", "multi_currency", "reports", "goals", "sinking_funds", "attachments"] as const;
     const computedModules = moduleKeys.map((key) => {
       const explicit = modules.find((m: any) => m.moduleKey === key);
-      const isCore = key === "debt" || key === "subscriptions";
-      const defaultState = isCore || isPro;
       return {
         moduleKey: key,
-        isEnabled: explicit ? explicit.isEnabled : defaultState,
+        isEnabled: explicit ? explicit.isEnabled : true,
       };
     });
 
@@ -84,43 +65,17 @@ export async function usersRoutes(app: FastifyInstance) {
         baseCurrency: user.baseCurrency,
         paydayAnchorDay: user.paydayAnchorDay,
         baselineIncomeMinor: user.baselineIncomeMinor ? user.baselineIncomeMinor.toString() : "0",
-        planTier,
+        tourCompleted: !!user.tourCompletedAt,
         modules: computedModules,
       },
     };
   });
 
-  // PATCH /v1/users/me/plan — Upgrade / Downgrade self user subscription plan
-  app.patch("/me/plan", async (req, reply) => {
+  // POST /v1/users/me/tour — Remember that the user finished or dismissed the product tour
+  app.post("/me/tour", async (req) => {
     const authReq = req as AuthenticatedRequest;
-    const body = PlanUpdateSchema.parse(req.body);
-
-    const [existing] = await db
-      .select()
-      .from(subscriptions)
-      .where(eq(subscriptions.userId, authReq.user.id))
-      .limit(1);
-
-    if (existing) {
-      await db
-        .update(subscriptions)
-        .set({
-          plan: body.planTier,
-          status: "active",
-          updatedAt: new Date(),
-        })
-        .where(eq(subscriptions.userId, authReq.user.id));
-    } else {
-      await db.insert(subscriptions).values({
-        userId: authReq.user.id,
-        plan: body.planTier,
-        status: "active",
-        createdAt: new Date(),
-        updatedAt: new Date(),
-      });
-    }
-
-    return { success: true, message: `Plan updated to ${body.planTier}`, planTier: body.planTier };
+    await db.update(users).set({ tourCompletedAt: new Date() }).where(eq(users.id, authReq.user.id));
+    return { data: { tourCompleted: true } };
   });
 
   // PATCH /v1/users/me — Update user profile & general settings (Currency, Payday Anchor, Baseline Income)

@@ -3,30 +3,47 @@
 import React, { useState, useEffect } from "react";
 import { fetchApi } from "@/lib/api";
 import { toast } from "@/lib/toast";
+import { cn } from "@/lib/utils";
 import { AmountInput } from "@/components/AmountInput";
-import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription } from "@/components/ui/dialog";
+import { CategorySelect, dedupeCategories } from "@/components/CategorySelect";
+import {
+  Dialog,
+  DialogContent,
+  DialogHeader,
+  DialogTitle,
+  DialogDescription,
+  DialogFooter,
+} from "@/components/ui/dialog";
 import { Button } from "@/components/ui/button";
-import { Input } from "@/components/ui/input";
+import { Field, Input } from "@/components/ui/input";
+import { SegmentedControl } from "@/components/ui/kit";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
-import { Sparkles, Coffee, Utensils, ShoppingCart, Bus, Fuel, Film, Zap } from "lucide-react";
+import { ArrowDownLeft, ArrowUpRight, Coffee, Utensils, ShoppingCart, Bus, Fuel, Film } from "lucide-react";
 import { useCurrency } from "@/lib/currency-context";
-
-import { CategorySelect } from "@/components/CategorySelect";
 
 interface QuickLogModalProps {
   open: boolean;
   onOpenChange: (open: boolean) => void;
-  onSuccess?: () => void;
+  onSuccess?: (() => void) | undefined;
 }
 
+/** `match` = category-name keywords tried in order (first hit wins), so presets land in a sensible category. */
 const QUICK_PRESETS = [
-  { name: "Coffee", amount: 3.50, categoryName: "Dining out", icon: Coffee },
-  { name: "Lunch", amount: 12.50, categoryName: "Dining out", icon: Utensils },
-  { name: "Groceries", amount: 45.00, categoryName: "Groceries", icon: ShoppingCart },
-  { name: "Transit", amount: 4.20, categoryName: "Transport", icon: Bus },
-  { name: "Fuel", amount: 50.00, categoryName: "Transport", icon: Fuel },
-  { name: "Cinema", amount: 15.00, categoryName: "Entertainment", icon: Film },
+  { name: "Coffee", amount: 3.5, match: ["restaurant", "dining", "coffee"], icon: Coffee },
+  { name: "Lunch", amount: 12.5, match: ["restaurant", "dining"], icon: Utensils },
+  { name: "Groceries", amount: 45.0, match: ["grocer", "supermarket"], icon: ShoppingCart },
+  { name: "Transit", amount: 4.2, match: ["transit", "commute", "transport"], icon: Bus },
+  { name: "Fuel", amount: 50.0, match: ["fuel", "transport"], icon: Fuel },
+  { name: "Cinema", amount: 15.0, match: ["entertainment", "streaming"], icon: Film },
 ];
+
+/** Today's date as YYYY-MM-DD in the user's local timezone. */
+function localToday() {
+  const d = new Date();
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+}
+
+type TxType = "expense" | "income";
 
 export function QuickLogModal({ open, onOpenChange, onSuccess }: QuickLogModalProps) {
   const { currency: userCurrency, symbol } = useCurrency();
@@ -34,19 +51,19 @@ export function QuickLogModal({ open, onOpenChange, onSuccess }: QuickLogModalPr
   const [accounts, setAccounts] = useState<any[]>([]);
   const [categories, setCategories] = useState<any[]>([]);
 
-  const [type, setType] = useState<"expense" | "income">("expense");
-  const [amount, setAmount] = useState<number>(0);
+  const [type, setType] = useState<TxType>("expense");
+  const [amount, setAmount] = useState<number | string>("");
   const [accountId, setAccountId] = useState<string>("");
   const [categoryId, setCategoryId] = useState<string>("");
-  const [occurredOn, setOccurredOn] = useState<string>(
-    new Date().toISOString().split("T")[0]!
-  );
+  const [occurredOn, setOccurredOn] = useState<string>(localToday());
   const [note, setNote] = useState<string>("");
 
   useEffect(() => {
     if (open) {
-      loadData();
+      setOccurredOn(localToday());
+      void loadData();
     }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [open]);
 
   const loadData = async () => {
@@ -56,12 +73,15 @@ export function QuickLogModal({ open, onOpenChange, onSuccess }: QuickLogModalPr
         fetchApi<{ data: any[] }>("/v1/categories"),
       ]);
       const fetchedAccs = accRes.data ?? [];
-      const fetchedCats = catRes.data ?? [];
+      const fetchedCats = dedupeCategories(catRes.data ?? []);
       setAccounts(fetchedAccs);
       setCategories(fetchedCats);
 
-      if (fetchedAccs.length > 0 && !accountId) {
+      // Default to the first account, and re-default if the remembered one was archived since.
+      if (fetchedAccs.length > 0 && !fetchedAccs.some((a: any) => a.id === accountId)) {
         setAccountId(fetchedAccs[0].id);
+      } else if (fetchedAccs.length === 0) {
+        setAccountId("");
       }
       if (fetchedCats.length > 0 && !categoryId) {
         const defaultCat = fetchedCats.find((c: any) => c.kind === type) || fetchedCats[0];
@@ -72,42 +92,57 @@ export function QuickLogModal({ open, onOpenChange, onSuccess }: QuickLogModalPr
     }
   };
 
-  const handleApplyPreset = (preset: typeof QUICK_PRESETS[0]) => {
+  const changeType = (next: TxType) => {
+    setType(next);
+    const selected = categories.find((c) => c.id === categoryId);
+    if (selected && selected.kind !== next) {
+      const fallback = categories.find((c) => c.kind === next && !c.parentId);
+      setCategoryId(fallback?.id ?? "");
+    }
+  };
+
+  const handleApplyPreset = (preset: (typeof QUICK_PRESETS)[number]) => {
     setType("expense");
     setAmount(preset.amount);
     setNote(preset.name);
 
-    const matchingCat = categories.find(
-      (c) => c.name.toLowerCase().includes(preset.categoryName.toLowerCase()) || c.kind === "expense"
-    );
-    if (matchingCat) {
-      setCategoryId(matchingCat.id);
+    const expenseCats = categories.filter((c) => c.kind === "expense");
+    let matchingCat: any;
+    for (const kw of preset.match) {
+      matchingCat = expenseCats.find((c) => c.name.toLowerCase().includes(kw));
+      if (matchingCat) break;
     }
-    toast.info(`Preset applied: ${preset.name} (${symbol}${preset.amount.toFixed(2)})`);
+    matchingCat ??= expenseCats.find((c) => c.id === categoryId) ?? expenseCats[0];
+    if (matchingCat) setCategoryId(matchingCat.id);
   };
+
+  const numericAmount = Number(amount) || 0;
+  // Radix Select can report "" while options are still mounting; fall back to the first account.
+  const selectedAccountId = accountId || accounts[0]?.id || "";
 
   const handleSubmit = async (e?: React.FormEvent) => {
     if (e) e.preventDefault();
-    if (!amount || amount <= 0) {
-      toast.error("Please enter a valid positive amount.");
+    if (submitting) return;
+    if (!numericAmount || numericAmount <= 0) {
+      toast.error("Enter an amount above zero");
       return;
     }
-    if (!accountId) {
-      toast.error("Please select an account.");
+    if (!selectedAccountId) {
+      toast.error("Choose an account");
       return;
     }
 
     setSubmitting(true);
     try {
-      const selectedAcc = accounts.find((a) => a.id === accountId);
+      const selectedAcc = accounts.find((a) => a.id === selectedAccountId);
       const accCurrency = selectedAcc?.currency || userCurrency || "GBP";
-      const rawVal = type === "expense" ? -Math.abs(amount) : Math.abs(amount);
+      const rawVal = type === "expense" ? -Math.abs(numericAmount) : Math.abs(numericAmount);
       const minor = BigInt(Math.round(rawVal * 100));
 
       await fetchApi("/v1/transactions", {
         method: "POST",
         body: JSON.stringify({
-          accountId,
+          accountId: selectedAccountId,
           categoryId: categoryId || undefined,
           amountMinor: minor.toString(),
           currency: accCurrency,
@@ -116,14 +151,14 @@ export function QuickLogModal({ open, onOpenChange, onSuccess }: QuickLogModalPr
         }),
       });
 
-      toast.success(`Logged ${type === "expense" ? "Expense" : "Income"}: ${symbol}${amount.toFixed(2)}`);
+      toast.success(`${type === "expense" ? "Expense" : "Income"} saved`, `${symbol}${numericAmount.toFixed(2)}`);
       onOpenChange(false);
-      setAmount(0);
+      setAmount("");
       setNote("");
       if (onSuccess) onSuccess();
       window.dispatchEvent(new CustomEvent("ledger:transaction-logged"));
     } catch (err: any) {
-      toast.error(err.message || "Failed to log transaction");
+      toast.error(err.message || "Couldn't save the transaction");
     } finally {
       setSubmitting(false);
     }
@@ -131,176 +166,129 @@ export function QuickLogModal({ open, onOpenChange, onSuccess }: QuickLogModalPr
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="sm:max-w-lg p-6 bg-[var(--color-surface)] text-[var(--color-text-primary)] border border-[var(--color-border)] rounded-3xl shadow-2xl">
-        <DialogHeader className="space-y-1">
-          <div className="flex items-center gap-2">
-            <div className="p-2 rounded-xl bg-[var(--color-primary-subtle)] text-[var(--color-primary)]">
-              <Zap className="w-5 h-5" />
-            </div>
-            <DialogTitle className="text-xl font-extrabold text-[var(--color-text-primary)]">
-              Quick Log Transaction
-            </DialogTitle>
-          </div>
-          <DialogDescription className="text-xs font-medium text-[var(--color-text-secondary)]">
-            Log an expense or income in seconds. Press <kbd className="px-1.5 py-0.5 rounded bg-[var(--color-surface-2)] text-[10px] font-mono border border-[var(--color-border)]">N</kbd> anytime for this dialog.
+      <DialogContent className="sm:max-w-md">
+        <DialogHeader>
+          <DialogTitle>New transaction</DialogTitle>
+          <DialogDescription>
+            <span className="sm:hidden">Log an expense or income in seconds.</span>
+            <span className="hidden sm:inline">
+              Press{" "}
+              <kbd className="rounded-md border border-line bg-surface-2 px-1.5 py-0.5 font-mono text-xs text-fg-2">N</kbd>{" "}
+              anywhere to open this.
+            </span>
           </DialogDescription>
         </DialogHeader>
 
-        <div className="space-y-5 pt-2">
-          {/* 1-Tap Presets */}
-          <div>
-            <div className="flex items-center justify-between mb-2">
-              <span className="text-[11px] font-bold text-[var(--color-text-secondary)] uppercase tracking-wider flex items-center gap-1.5">
-                <Sparkles className="w-3.5 h-3.5 text-[var(--color-secondary-text)]" />
-                1-Tap Expense Presets
-              </span>
-              <span className="text-[10px] text-[var(--color-text-muted)]">One click to fill</span>
-            </div>
-            <div className="grid grid-cols-3 gap-2">
+        <form onSubmit={handleSubmit} className="min-w-0 space-y-4">
+          <div className="flex justify-center">
+            <SegmentedControl
+              value={type}
+              onChange={changeType}
+              layoutId="quicklog-type"
+              options={[
+                { value: "expense", label: "Expense", icon: ArrowUpRight },
+                { value: "income", label: "Income", icon: ArrowDownLeft },
+              ]}
+            />
+          </div>
+
+          <AmountInput
+            size="xl"
+            value={amount}
+            onChange={setAmount}
+            currencySymbol={symbol}
+            autoFocus
+            aria-label={`${type === "expense" ? "Expense" : "Income"} amount`}
+            toneClassName={type === "income" ? "text-positive" : undefined}
+          />
+
+          {type === "expense" && (
+            <div className="scrollbar-none -mx-1 flex gap-1.5 overflow-x-auto px-1">
               {QUICK_PRESETS.map((p) => {
                 const Icon = p.icon;
+                const active = note === p.name && numericAmount === p.amount;
                 return (
                   <button
                     key={p.name}
                     type="button"
                     onClick={() => handleApplyPreset(p)}
-                    className="flex items-center gap-2 p-2.5 rounded-2xl border border-[var(--color-border)] bg-[var(--color-surface-2)] text-[var(--color-text-primary)] hover:border-[var(--color-primary)] transition-all cursor-pointer"
+                    className={cn(
+                      "inline-flex h-8 shrink-0 items-center gap-1.5 rounded-full border px-3 text-xs font-medium transition-colors",
+                      active
+                        ? "border-accent/40 bg-primary-subtle text-primary-subtle-fg"
+                        : "border-line bg-surface text-fg-2 hover:border-line-strong hover:text-fg"
+                    )}
                   >
-                    <Icon className="w-4 h-4 shrink-0 text-[var(--color-secondary-text)]" />
-                    <div className="overflow-hidden">
-                      <p className="text-xs font-bold leading-tight truncate">{p.name}</p>
-                      <p className="text-[10px] text-[var(--color-text-secondary)] font-medium">{symbol}{p.amount.toFixed(2)}</p>
-                    </div>
+                    <Icon className="size-3.5" />
+                    {p.name}
+                    <span className="num text-fg-3">
+                      {symbol}
+                      {p.amount.toFixed(2)}
+                    </span>
                   </button>
                 );
               })}
             </div>
+          )}
+
+          <Field label="Category" htmlFor="quicklog-category">
+            <CategorySelect
+              id="quicklog-category"
+              categories={categories}
+              value={categoryId}
+              onChange={setCategoryId}
+              kindFilter={type}
+              placeholder={`Choose ${type === "expense" ? "an expense" : "an income"} category`}
+            />
+          </Field>
+
+          <div className="grid grid-cols-2 gap-3">
+            <Field label="Account" htmlFor="quicklog-account">
+              <Select value={selectedAccountId} onValueChange={(v) => v && setAccountId(v)}>
+                <SelectTrigger id="quicklog-account">
+                  <SelectValue placeholder="Choose account" />
+                </SelectTrigger>
+                <SelectContent>
+                  {accounts.map((acc) => (
+                    <SelectItem key={acc.id} value={acc.id}>
+                      {acc.name}
+                      {acc.currency && acc.currency !== userCurrency ? ` (${acc.currency})` : ""}
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+            </Field>
+
+            <Field label="Date" htmlFor="quicklog-date">
+              <Input
+                id="quicklog-date"
+                type="date"
+                value={occurredOn}
+                onChange={(e) => setOccurredOn(e.target.value)}
+                required
+              />
+            </Field>
           </div>
 
-          <form onSubmit={handleSubmit} className="space-y-4 pt-1">
-            {/* Type Switcher */}
-            <div className="grid grid-cols-2 p-1 bg-[var(--color-surface-2)] border border-[var(--color-border)] rounded-2xl">
-              <button
-                type="button"
-                onClick={() => {
-                  setType("expense");
-                  if (categoryId) {
-                    const selected = categories.find((c) => c.id === categoryId);
-                    if (selected && selected.kind !== "expense") setCategoryId("");
-                  }
-                }}
-                className={`py-2 rounded-xl text-xs font-bold transition-all cursor-pointer ${
-                  type === "expense"
-                    ? "bg-[var(--color-surface)] text-[var(--color-error)] shadow-xs"
-                    : "text-[var(--color-text-secondary)] hover:text-[var(--color-text-primary)]"
-                }`}
-              >
-                Expense (−)
-              </button>
-              <button
-                type="button"
-                onClick={() => {
-                  setType("income");
-                  if (categoryId) {
-                    const selected = categories.find((c) => c.id === categoryId);
-                    if (selected && selected.kind !== "income") setCategoryId("");
-                  }
-                }}
-                className={`py-2 rounded-xl text-xs font-bold transition-all cursor-pointer ${
-                  type === "income"
-                    ? "bg-[var(--color-surface)] text-[var(--color-success)] shadow-xs"
-                    : "text-[var(--color-text-secondary)] hover:text-[var(--color-text-primary)]"
-                }`}
-              >
-                Income (+)
-              </button>
-            </div>
+          <Field label="Note" htmlFor="quicklog-note">
+            <Input
+              id="quicklog-note"
+              type="text"
+              placeholder={type === "expense" ? "e.g. Tesco, Netflix" : "e.g. Salary"}
+              value={note}
+              onChange={(e) => setNote(e.target.value)}
+            />
+          </Field>
 
-            {/* Amount Field */}
-            <div className="space-y-1">
-              <label className="text-xs font-bold text-[var(--color-text-primary)]">Amount ({symbol})</label>
-              <AmountInput
-                value={amount}
-                onChange={(val) => setAmount(Number(val))}
-                placeholder="0.00"
-                currencySymbol={symbol}
-              />
-            </div>
-
-            {/* Account & Category Row */}
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-              <div className="space-y-1">
-                <label className="text-xs font-bold text-[var(--color-text-primary)]">Account Envelope</label>
-                <Select value={accountId} onValueChange={setAccountId}>
-                  <SelectTrigger className="w-full rounded-2xl border-[var(--color-border)] bg-[var(--color-surface-2)] text-[var(--color-text-primary)]">
-                    <SelectValue placeholder="Select Account" />
-                  </SelectTrigger>
-                  <SelectContent className="rounded-2xl bg-[var(--color-surface)] border-[var(--color-border)]">
-                    {accounts.map((acc) => (
-                      <SelectItem key={acc.id} value={acc.id}>
-                        {acc.name} ({acc.currency})
-                      </SelectItem>
-                    ))}
-                  </SelectContent>
-                </Select>
-              </div>
-
-              <div className="space-y-1">
-                <label className="text-xs font-bold text-[var(--color-text-primary)]">Category & Subcategory</label>
-                <CategorySelect
-                  categories={categories}
-                  value={categoryId}
-                  onChange={setCategoryId}
-                  kindFilter={type}
-                  placeholder="Select Category or Subcategory..."
-                />
-              </div>
-            </div>
-
-            {/* Date & Note Row */}
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-              <div className="space-y-1">
-                <label className="text-xs font-bold text-[var(--color-text-primary)]">Date</label>
-                <Input
-                  type="date"
-                  value={occurredOn}
-                  onChange={(e) => setOccurredOn(e.target.value)}
-                  className="rounded-2xl border-[var(--color-border)] bg-[var(--color-surface-2)] text-[var(--color-text-primary)]"
-                />
-              </div>
-
-              <div className="space-y-1">
-                <label className="text-xs font-bold text-[var(--color-text-primary)]">Note / Payee</label>
-                <Input
-                  type="text"
-                  placeholder="e.g. Starbucks, Salary, Tesco"
-                  value={note}
-                  onChange={(e) => setNote(e.target.value)}
-                  className="rounded-2xl border-[var(--color-border)] bg-[var(--color-surface-2)] text-[var(--color-text-primary)] placeholder:text-[var(--color-text-muted)]"
-                />
-              </div>
-            </div>
-
-            {/* Submit Actions */}
-            <div className="flex items-center justify-end gap-2 pt-3">
-              <Button
-                type="button"
-                variant="ghost"
-                onClick={() => onOpenChange(false)}
-                className="rounded-2xl text-xs font-bold text-[var(--color-text-secondary)] hover:bg-[var(--color-surface-2)] cursor-pointer"
-              >
-                Cancel
-              </Button>
-              <Button
-                type="submit"
-                disabled={submitting}
-                className="rounded-2xl text-xs font-bold bg-[var(--color-primary)] hover:bg-[var(--color-primary-hover)] text-[var(--color-on-primary)] shadow-md px-6 cursor-pointer"
-              >
-                {submitting ? "Logging..." : "Confirm & Save"}
-              </Button>
-            </div>
-          </form>
-        </div>
+          <DialogFooter className="pt-2">
+            <Button type="button" variant="outline" onClick={() => onOpenChange(false)}>
+              Cancel
+            </Button>
+            <Button type="submit" disabled={submitting} className="sm:min-w-28">
+              {submitting ? "Saving…" : "Save"}
+            </Button>
+          </DialogFooter>
+        </form>
       </DialogContent>
     </Dialog>
   );

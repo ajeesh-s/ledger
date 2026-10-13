@@ -125,9 +125,17 @@ In your **Hostinger hPanel** -> **DNS Zone Editor**, add `A` records pointing yo
    BETTER_AUTH_URL=https://yourdomain.com
    WEB_URL=https://yourdomain.com
 
-   # ─── Next.js Public Client Environment ───
+   # ─── Super Admin (created on first start; the password is never changed by later releases) ───
+   SUPERADMIN_EMAIL=you@yourdomain.com
+   SUPERADMIN_PASSWORD=AtLeast12CharsAndUnique
+
+   # ─── Next.js Public Client Environment (baked in at build time) ───
    NEXT_PUBLIC_API_URL=https://yourdomain.com
+   # Optional: your Buy Me a Coffee / Ko-fi / Stripe Payment Link. Empty = "Donations coming soon".
+   NEXT_PUBLIC_DONATE_URL=
    ```
+
+   > `BETTER_AUTH_SECRET` and `SUPERADMIN_PASSWORD` are required. If there's no `.env` yet, `deploy.sh` creates one with a random `BETTER_AUTH_SECRET`; whenever `SUPERADMIN_PASSWORD` is empty it generates one and prints it once — note it down.
 
 ---
 
@@ -149,12 +157,17 @@ docker compose build
 # 2. Start all 4 containers in detached mode
 docker compose up -d
 
-# 3. Apply database migrations
-docker compose exec -T api pnpm --filter @ledger/db db:push
-
-# 4. Seed initial default categories and super admin account
-docker compose exec -T api pnpm --filter @ledger/db db:seed
+# That's it — no migration or seed commands. On start the API creates any missing
+# tables/columns and seeds the default categories + Super Admin (only if missing).
 ```
+
+### What happens on every release
+
+- The API runs an **additive, idempotent** setup: `CREATE TABLE IF NOT EXISTS` / `ADD COLUMN IF NOT EXISTS`. Nothing is dropped, deleted or overwritten.
+- Only the default categories (if none exist) and the Super Admin (if missing) are seeded. **No demo data.**
+- The Super Admin password is applied only when the admin is first created. Changing `SUPERADMIN_PASSWORD` later has no effect — except that a legacy insecure default password (`password123` from older releases) is replaced once.
+- **Never run `drizzle-kit push` / `pnpm db:push` against production** — it can drop columns or tables.
+- `docker compose down` keeps the database volume; never add `-v` unless you intend to wipe all data.
 
 ---
 
@@ -231,7 +244,7 @@ To issue a free Let's Encrypt SSL certificate via Certbot:
 |--------|---------|
 | **View Live Logs** | `docker compose logs -f` |
 | **Restart Application** | `docker compose restart` |
-| **Update Code & Redeploy** | `git pull && ./deploy.sh` |
+| **Update Code & Redeploy** | `git pull && ./deploy.sh` (safe: data is never deleted) |
 | **Database Backup** | `docker compose exec db pg_dump -U ledger_prod_user ledger_prod_db > backup.sql` |
 | **Database Restore** | `cat backup.sql \| docker compose exec -T db psql -U ledger_prod_user ledger_prod_db` |
 | **Stop All Services** | `docker compose down` |

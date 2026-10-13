@@ -1,156 +1,375 @@
 @import "tailwindcss";
+@import "tw-animate-css";
 
-:root, [data-theme="light"] {
-  /* Modern Slate + Emerald Financial Design Tokens (Light) */
-  --color-bg: #F8FAFC;
-  --color-surface: #FFFFFF;
-  --color-surface-2: #F1F5F9;
-  --color-border: #E2E8F0;
-  --color-text-primary: #0F172A;
-  --color-text-secondary: #475569;
-  --color-text-muted: #94A3B8;
-  --color-primary: #0F766E;
-  --color-primary-hover: #0D9488;
-  --color-on-primary: #FFFFFF;
-  --color-primary-subtle: #CCFBF1;
-  --color-secondary: #D97706;
-  --color-secondary-text: #92400E;
-  --color-secondary-subtle: #FEF3C7;
-  --color-success: #059669;
-  --color-error: #E11D48;
-  --color-warning: #D97706;
-  --color-info: #2563EB;
+/* Dark mode follows the `.dark` class set on <html> by the theme script/provider. */
+@custom-variant dark (&:where(.dark, .dark *));
 
-  /* Full Emerald scale */
-  --emerald-50: #F0FDF4;
-  --emerald-100: #DCFCE7;
-  --emerald-200: #BBF7D0;
-  --emerald-300: #86EFAC;
-  --emerald-400: #4ADE80;
-  --emerald-500: #10B981;
-  --emerald-600: #059669;
-  --emerald-700: #047857;
-  --emerald-800: #065F46;
-  --emerald-900: #064E3B;
+/* ──────────────────────────────────────────────────────────────────────────
+   Calm Coins design tokens
+   Warm neutrals + burgundy brand + gold accent. Every colour in the app
+   should come from these tokens (via the Tailwind utilities mapped below).
+   ────────────────────────────────────────────────────────────────────────── */
+:root {
+  --bg: #faf8f7;
+  --surface: #ffffff;
+  --surface-2: #f6f2f1;
+  --surface-3: #eee8e7;
+  --border: #ebe4e3;
+  --border-strong: #dcd1d0;
 
-  /* Chart / spending-category colours */
-  --chart-burgundy: #0F766E;
-  --chart-gold: #D97706;
-  --chart-sage: #10B981;
-  --chart-blue: #2563EB;
-  --chart-lavender: #7C3AED;
-  --chart-coral: #E11D48;
-  --chart-teal: #0D9488;
-  --chart-slate: #64748B;
+  --fg: #1f1416;
+  --fg-2: #66575a;
+  --fg-3: #8f8083;
+
+  --primary: #6a2331;
+  --primary-hover: #4d1821;
+  --on-primary: #ffffff;
+  --primary-subtle: #f9ecef;
+  --primary-subtle-fg: #6a2331;
+  --accent: #8a3044;
+
+  --gold: #c9a24d;
+  --gold-fg: #7d5f1c;
+  --gold-subtle: #f8f0dc;
+
+  --positive: #1f7a47;
+  --positive-subtle: #e5f3ea;
+  --negative: #c2303a;
+  --negative-subtle: #fbe8e9;
+  --warning: #9a5f00;
+  --warning-subtle: #fcf0db;
+  --info: #2c66cc;
+  --info-subtle: #e7eefb;
+
+  --hero-from: #4d1821;
+  --hero-to: #8a3044;
+
+  --heart: #d6455d;
+
+  --chart-1: #8a3044;
+  --chart-2: #c9a24d;
+  --chart-3: #5e9c86;
+  --chart-4: #4e7bc4;
+  --chart-5: #8b72c9;
+  --chart-6: #e07a5f;
+  --chart-7: #2a9d9a;
+  --chart-8: #7a8794;
+
+  --shadow-sm: 0 1px 2px rgb(31 20 22 / 0.04), 0 1px 1px rgb(31 20 22 / 0.03);
+  --shadow-md: 0 4px 16px -4px rgb(31 20 22 / 0.08), 0 2px 4px -2px rgb(31 20 22 / 0.04);
+  --shadow-lg: 0 16px 40px -12px rgb(31 20 22 / 0.18), 0 4px 12px -4px rgb(31 20 22 / 0.06);
+
+  color-scheme: light;
 }
 
-@media (prefers-color-scheme: dark) {
-  :root:not([data-theme="light"]) {
-    /* Modern Midnight Slate + Vivid Emerald Tokens (Dark) */
-    --color-bg: #0B0F17;
-    --color-surface: #131C2E;
-    --color-surface-2: #1E293B;
-    --color-border: #24334A;
-    --color-text-primary: #F8FAFC;
-    --color-text-secondary: #94A3B8;
-    --color-text-muted: #64748B;
-    --color-primary: #14B8A6;
-    --color-primary-hover: #2DD4BF;
-    --color-on-primary: #042F2E;
-    --color-primary-subtle: #134E4A;
-    --color-secondary: #F59E0B;
-    --color-secondary-text: #FBBF24;
-    --color-secondary-subtle: #451A03;
-    --color-success: #10B981;
-    --color-error: #F43F5E;
-    --color-warning: #F59E0B;
-    --color-info: #3B82F6;
+.dark {
+  --bg: #120c0d;
+  --surface: #1b1416;
+  --surface-2: #241b1e;
+  --surface-3: #2e2427;
+  --border: #31272a;
+  --border-strong: #433639;
+
+  --fg: #f6eef0;
+  --fg-2: #bfafb3;
+  --fg-3: #8e7e82;
+
+  --primary: #e39aaa;
+  --primary-hover: #edc2cc;
+  --on-primary: #2e0e14;
+  --primary-subtle: #33181e;
+  --primary-subtle-fg: #edc2cc;
+  --accent: #e39aaa;
+
+  --gold: #d9b96a;
+  --gold-fg: #e3c67f;
+  --gold-subtle: #2a2213;
+
+  --positive: #5cc98a;
+  --positive-subtle: #142a1d;
+  --negative: #ff7a7f;
+  --negative-subtle: #34171a;
+  --warning: #f5b63f;
+  --warning-subtle: #2f2310;
+  --info: #7ea8f5;
+  --info-subtle: #17223a;
+
+  --hero-from: #3a121a;
+  --hero-to: #6a2331;
+
+  --heart: #ff7a8f;
+
+  --chart-1: #d9748a;
+  --chart-2: #d9b96a;
+  --chart-3: #74b59d;
+  --chart-4: #7ea0dc;
+  --chart-5: #a593dc;
+  --chart-6: #ec917a;
+  --chart-7: #4fbcb8;
+  --chart-8: #98a4b0;
+
+  --shadow-sm: 0 1px 2px rgb(0 0 0 / 0.3);
+  --shadow-md: 0 4px 16px -4px rgb(0 0 0 / 0.45);
+  --shadow-lg: 0 16px 40px -12px rgb(0 0 0 / 0.6);
+
+  color-scheme: dark;
+}
+
+/* Map tokens to Tailwind utilities: bg-surface, text-fg-2, border-line, bg-primary … */
+@theme inline {
+  --font-sans: var(--font-geist-sans), ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif;
+  --font-mono: var(--font-geist-mono), ui-monospace, "SF Mono", Menlo, monospace;
+
+  --color-bg: var(--bg);
+  --color-surface: var(--surface);
+  --color-surface-2: var(--surface-2);
+  --color-surface-3: var(--surface-3);
+  --color-line: var(--border);
+  --color-line-strong: var(--border-strong);
+
+  --color-fg: var(--fg);
+  --color-fg-2: var(--fg-2);
+  --color-fg-3: var(--fg-3);
+
+  --color-primary: var(--primary);
+  --color-primary-hover: var(--primary-hover);
+  --color-on-primary: var(--on-primary);
+  --color-primary-subtle: var(--primary-subtle);
+  --color-primary-subtle-fg: var(--primary-subtle-fg);
+  --color-accent: var(--accent);
+
+  --color-gold: var(--gold);
+  --color-gold-fg: var(--gold-fg);
+  --color-gold-subtle: var(--gold-subtle);
+
+  --color-positive: var(--positive);
+  --color-positive-subtle: var(--positive-subtle);
+  --color-negative: var(--negative);
+  --color-negative-subtle: var(--negative-subtle);
+  --color-warning: var(--warning);
+  --color-warning-subtle: var(--warning-subtle);
+  --color-info: var(--info);
+  --color-info-subtle: var(--info-subtle);
+  --color-heart: var(--heart);
+
+  --color-chart-1: var(--chart-1);
+  --color-chart-2: var(--chart-2);
+  --color-chart-3: var(--chart-3);
+  --color-chart-4: var(--chart-4);
+  --color-chart-5: var(--chart-5);
+  --color-chart-6: var(--chart-6);
+  --color-chart-7: var(--chart-7);
+  --color-chart-8: var(--chart-8);
+
+  --shadow-card: var(--shadow-sm);
+  --shadow-raised: var(--shadow-md);
+  --shadow-overlay: var(--shadow-lg);
+
+  --radius-card: 1rem;
+}
+
+/* Legacy aliases so any not-yet-migrated `var(--color-*)` references keep working. */
+:root,
+.dark {
+  --color-text-primary: var(--fg);
+  --color-text-secondary: var(--fg-2);
+  --color-text-muted: var(--fg-3);
+  --color-border: var(--border);
+  --color-secondary: var(--gold);
+  --color-secondary-text: var(--gold-fg);
+  --color-secondary-subtle: var(--gold-subtle);
+  --color-success: var(--positive);
+  --color-error: var(--negative);
+}
+
+@layer base {
+  html {
+    -webkit-text-size-adjust: 100%;
+    text-rendering: optimizeLegibility;
+  }
+
+  body {
+    background-color: var(--bg);
+    color: var(--fg);
+    font-family: var(--font-sans);
+    font-feature-settings: "cv11", "ss01";
+    -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
+  }
+
+  ::selection {
+    background: var(--primary-subtle);
+    color: var(--primary-subtle-fg);
+  }
+
+  :focus-visible {
+    outline: 2px solid var(--accent);
+    outline-offset: 2px;
+  }
+
+  button:not(:disabled),
+  [role="button"]:not([aria-disabled="true"]) {
+    cursor: pointer;
+  }
+
+  /* Native form controls inherit the theme */
+  input[type="date"],
+  input[type="month"],
+  input[type="time"] {
+    color-scheme: inherit;
+  }
+
+  input::placeholder,
+  textarea::placeholder {
+    color: var(--fg-3);
   }
 }
 
-[data-theme="dark"], html.dark {
-  --color-bg: #0B0F17;
-  --color-surface: #131C2E;
-  --color-surface-2: #1E293B;
-  --color-border: #24334A;
-  --color-text-primary: #F8FAFC;
-  --color-text-secondary: #94A3B8;
-  --color-text-muted: #64748B;
-  --color-primary: #14B8A6;
-  --color-primary-hover: #2DD4BF;
-  --color-on-primary: #042F2E;
-  --color-primary-subtle: #134E4A;
-  --color-secondary: #F59E0B;
-  --color-secondary-text: #FBBF24;
-  --color-secondary-subtle: #451A03;
-  --color-success: #10B981;
-  --color-error: #F43F5E;
-  --color-warning: #F59E0B;
-  --color-info: #3B82F6;
+@layer components {
+  /* Numbers line up in columns everywhere money is shown */
+  .num {
+    font-variant-numeric: tabular-nums;
+    font-feature-settings: "tnum", "cv11";
+    letter-spacing: -0.01em;
+  }
+
+  /* Small uppercase section label */
+  .eyebrow {
+    font-size: 0.6875rem;
+    line-height: 1rem;
+    font-weight: 600;
+    letter-spacing: 0.06em;
+    text-transform: uppercase;
+    color: var(--fg-3);
+  }
+
+  /* Brand hero surface used for headline numbers */
+  .hero-surface {
+    background:
+      radial-gradient(120% 140% at 100% 0%, rgb(201 162 77 / 0.22), transparent 55%),
+      linear-gradient(135deg, var(--hero-from), var(--hero-to));
+    color: #fff;
+  }
+
+  .scrollbar-none {
+    scrollbar-width: none;
+  }
+  .scrollbar-none::-webkit-scrollbar {
+    display: none;
+  }
 }
 
-body {
-  background-color: var(--color-bg);
-  color: var(--color-text-primary);
-  font-family: var(--font-sans, "Plus Jakarta Sans", system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif);
-  min-height: 100vh;
-  -webkit-font-smoothing: antialiased;
-  transition: background-color 0.2s ease, color 0.2s ease;
+/* ── Motion ─────────────────────────────────────────────────────────────
+   Calm, short, ease-out. Everything here is disabled by prefers-reduced-motion below. */
+@keyframes cc-rise {
+  from {
+    opacity: 0;
+    transform: translateY(10px);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
 }
 
-/* WCAG AA Rule: Focus rings use --color-primary at 2px with 2px offset */
-*:focus-visible {
-  outline: 2px solid var(--color-primary) !important;
-  outline-offset: 2px !important;
+@keyframes cc-fade {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
 }
 
-/* Glassmorphism primitives tuned for Calm Coins */
-.glass-card {
-  background: var(--color-surface);
-  border: 1px solid var(--color-border);
-  box-shadow: 0 4px 20px -2px rgba(0, 0, 0, 0.04);
-  transition: background 0.2s ease, border-color 0.2s ease, box-shadow 0.2s ease;
+:root {
+  --ease-out: cubic-bezier(0.16, 1, 0.3, 1);
 }
 
-.glass-nav {
-  background: rgba(255, 255, 255, 0.85);
-  border-bottom: 1px solid var(--color-border);
-  backdrop-filter: blur(12px);
-  -webkit-backdrop-filter: blur(12px);
+/* Page sections rise in one after another (applied by the app shell). */
+.page-stagger > * > * {
+  animation: cc-rise 0.55s var(--ease-out) backwards;
+}
+.page-stagger > * > *:nth-child(2) { animation-delay: 60ms; }
+.page-stagger > * > *:nth-child(3) { animation-delay: 120ms; }
+.page-stagger > * > *:nth-child(4) { animation-delay: 180ms; }
+.page-stagger > * > *:nth-child(5) { animation-delay: 240ms; }
+.page-stagger > * > *:nth-child(6) { animation-delay: 300ms; }
+.page-stagger > * > *:nth-child(n + 7) { animation-delay: 340ms; }
+
+/* Lists and grids cascade in; newly added items animate on their own. */
+.stagger > * {
+  animation: cc-rise 0.45s var(--ease-out) backwards;
+}
+.stagger > *:nth-child(2) { animation-delay: 35ms; }
+.stagger > *:nth-child(3) { animation-delay: 70ms; }
+.stagger > *:nth-child(4) { animation-delay: 105ms; }
+.stagger > *:nth-child(5) { animation-delay: 140ms; }
+.stagger > *:nth-child(6) { animation-delay: 175ms; }
+.stagger > *:nth-child(7) { animation-delay: 210ms; }
+.stagger > *:nth-child(8) { animation-delay: 245ms; }
+.stagger > *:nth-child(9) { animation-delay: 280ms; }
+.stagger > *:nth-child(n + 10) { animation-delay: 300ms; }
+
+/* Scroll reveal: children wait (paused) until <RevealOnScroll/> marks the group as in view. */
+.reveal > * {
+  animation: cc-rise 0.6s var(--ease-out) backwards;
+  animation-play-state: paused;
+}
+.reveal.in-view > * {
+  animation-play-state: running;
+}
+.reveal > *:nth-child(2) { animation-delay: 80ms; }
+.reveal > *:nth-child(3) { animation-delay: 160ms; }
+.reveal > *:nth-child(4) { animation-delay: 240ms; }
+.reveal > *:nth-child(5) { animation-delay: 320ms; }
+.reveal > *:nth-child(n + 6) { animation-delay: 380ms; }
+
+/* Heartbeat ("lub-dub", then a rest) for the Support heart. Faster on hover. */
+@keyframes cc-heartbeat {
+  0%, 100% { transform: scale(1); }
+  10% { transform: scale(1.22); }
+  20% { transform: scale(0.96); }
+  30% { transform: scale(1.14); }
+  42% { transform: scale(1); }
+}
+.heartbeat {
+  transform-origin: center;
+  animation: cc-heartbeat 2.2s var(--ease-out) infinite;
+}
+.group:hover .heartbeat,
+.group\/nav:hover .heartbeat,
+.heartbeat:hover {
+  animation-duration: 0.9s;
 }
 
-[data-theme="dark"] .glass-nav, html.dark .glass-nav {
-  background: rgba(19, 28, 46, 0.85);
+/* Gentle lift for clickable cards */
+.lift {
+  transition:
+    transform 0.25s var(--ease-out),
+    box-shadow 0.25s var(--ease-out),
+    border-color 0.25s var(--ease-out);
+}
+@media (hover: hover) {
+  .lift:hover {
+    transform: translateY(-2px);
+    box-shadow: var(--shadow-md);
+    border-color: var(--border-strong);
+  }
 }
 
-/* Form input styling */
-input, select, textarea {
-  background-color: var(--color-surface) !important;
-  color: var(--color-text-primary) !important;
-  border: 1px solid var(--color-border) !important;
-  transition: border-color 0.15s ease, box-shadow 0.15s ease;
+/* Thin, unobtrusive scrollbars */
+* {
+  scrollbar-width: thin;
+  scrollbar-color: var(--border-strong) transparent;
 }
 
-input:focus, select:focus, textarea:focus {
-  border-color: var(--color-primary) !important;
-}
-
-input::placeholder, textarea::placeholder {
-  color: var(--color-text-muted) !important;
-}
-
-/* Custom Scrollbars */
-::-webkit-scrollbar {
-  width: 6px;
-  height: 6px;
-}
-::-webkit-scrollbar-track {
-  background: transparent;
-}
-::-webkit-scrollbar-thumb {
-  background: var(--color-border);
-  border-radius: 999px;
-}
-::-webkit-scrollbar-thumb:hover {
-  background: var(--color-text-muted);
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
 }

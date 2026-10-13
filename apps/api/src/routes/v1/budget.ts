@@ -33,11 +33,36 @@ export async function budgetRoutes(app: FastifyInstance) {
       throw new Error("User not found");
     }
 
-    const todayStr = new Date().toISOString().split("T")[0]!;
     const paydayAnchor = user.paydayAnchorDay ?? 1;
 
-    // Check if there is an existing period covering today
+    // The period is always derived from the *current* payday anchor, so changing the
+    // anchor in Settings moves the cycle immediately. (Previously any stored period
+    // covering today was reused, so the old dates stuck around until it expired.)
+    const now = new Date();
+    const todayUtc = new Date(Date.UTC(now.getFullYear(), now.getMonth(), now.getDate()));
+    const todayStr = todayUtc.toISOString().split("T")[0]!;
+    const generated = generatePeriod(paydayAnchor, todayUtc);
+    const startStr = generated.start.toISOString().split("T")[0]!;
+    const endStr = generated.end.toISOString().split("T")[0]!;
+
     const [existingPeriod] = await db
+      .select()
+      .from(budgetPeriods)
+      .where(and(eq(budgetPeriods.userId, user.id), eq(budgetPeriods.startDate, startStr)));
+
+    if (existingPeriod) {
+      if (existingPeriod.endDate === endStr) return { data: existingPeriod };
+      const [fixed] = await db
+        .update(budgetPeriods)
+        .set({ endDate: endStr })
+        .where(eq(budgetPeriods.id, existingPeriod.id))
+        .returning();
+      return { data: fixed ?? existingPeriod };
+    }
+
+    // A period from a previous anchor that still covers today: carry its envelopes
+    // over so changing payday doesn't wipe the user's budget.
+    const [overlapping] = await db
       .select()
       .from(budgetPeriods)
       .where(
@@ -48,22 +73,32 @@ export async function budgetRoutes(app: FastifyInstance) {
         )
       );
 
-    if (existingPeriod) {
-      return { data: existingPeriod };
-    }
-
-    // Generate new budget period based on payday anchor
-    const generated = generatePeriod(paydayAnchor, new Date());
-
     const [newPeriod] = await db
       .insert(budgetPeriods)
       .values({
         userId: user.id,
-        startDate: generated.start.toISOString().split("T")[0]!,
-        endDate: generated.end.toISOString().split("T")[0]!,
+        startDate: startStr,
+        endDate: endStr,
         incomeActualMinor: user.baselineIncomeMinor ?? null,
       })
       .returning();
+
+    if (overlapping && newPeriod) {
+      const prevAllocs = await db
+        .select()
+        .from(budgetAllocations)
+        .where(eq(budgetAllocations.periodId, overlapping.id));
+      if (prevAllocs.length > 0) {
+        await db.insert(budgetAllocations).values(
+          prevAllocs.map((a: any) => ({
+            periodId: newPeriod.id,
+            categoryId: a.categoryId,
+            amountMinor: a.amountMinor,
+            rollover: a.rollover,
+          }))
+        );
+      }
+    }
 
     return { data: newPeriod };
   });
@@ -74,6 +109,14 @@ export async function budgetRoutes(app: FastifyInstance) {
     const { periodId } = req.query as { periodId: string };
 
     if (!periodId) {
+      return { data: [] };
+    }
+
+    const [ownPeriod] = await db
+      .select({ id: budgetPeriods.id })
+      .from(budgetPeriods)
+      .where(and(eq(budgetPeriods.id, periodId), eq(budgetPeriods.userId, authReq.user.id)));
+    if (!ownPeriod) {
       return { data: [] };
     }
 
@@ -97,9 +140,18 @@ export async function budgetRoutes(app: FastifyInstance) {
   });
 
   // PUT /v1/budget/allocations — Upsert allocations for a period
-  app.put("/allocations", async (req) => {
+  app.put("/allocations", async (req, reply) => {
     const authReq = req as AuthenticatedRequest;
     const body = SaveAllocationsSchema.parse(req.body);
+
+    // Only allow writing to the caller's own budget period.
+    const [ownPeriod] = await db
+      .select({ id: budgetPeriods.id })
+      .from(budgetPeriods)
+      .where(and(eq(budgetPeriods.id, body.periodId), eq(budgetPeriods.userId, authReq.user.id)));
+    if (!ownPeriod) {
+      return reply.status(404).send({ error: { code: "NOT_FOUND", message: "Budget period not found." } });
+    }
 
     for (const alloc of body.allocations) {
       const [existing] = await db
@@ -160,7 +212,8 @@ export async function budgetRoutes(app: FastifyInstance) {
       const allocs = await db
         .select({ amount: budgetAllocations.amountMinor })
         .from(budgetAllocations)
-        .where(eq(budgetAllocations.periodId, periodId));
+        .innerJoin(budgetPeriods, eq(budgetAllocations.periodId, budgetPeriods.id))
+        .where(and(eq(budgetAllocations.periodId, periodId), eq(budgetPeriods.userId, user.id)));
 
       budgetedMinor = allocs.reduce((sum: bigint, a: any) => sum + BigInt(a.amount), 0n);
     }

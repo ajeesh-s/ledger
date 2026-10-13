@@ -39,9 +39,17 @@ BETTER_AUTH_SECRET=YOUR_64_BYTE_RANDOM_HEX_STRING
 BETTER_AUTH_URL=https://api.yourdomain.com
 WEB_URL=https://app.yourdomain.com
 
-# Frontend API URL
+# Super Admin — created on first start; the password is never changed by later deploys
+SUPERADMIN_EMAIL=you@yourdomain.com
+SUPERADMIN_PASSWORD=AtLeast12CharsAndUnique
+
+# Frontend (baked in at build time)
 NEXT_PUBLIC_API_URL=https://api.yourdomain.com
+# Optional donation link (Buy Me a Coffee / Ko-fi / Stripe Payment Link). Empty = "Donations coming soon"
+NEXT_PUBLIC_DONATE_URL=
 ```
+
+Generate the secret with `openssl rand -hex 32`. `BETTER_AUTH_SECRET` and `SUPERADMIN_PASSWORD` are required in production.
 
 #### **Step 4: Configure Domains & SSL**
 In Coolify under the **Domains** tab for each service:
@@ -50,13 +58,10 @@ In Coolify under the **Domains** tab for each service:
 
 *Coolify will automatically provision free Let's Encrypt SSL certificates for these domains!*
 
-#### **Step 5: Deploy & Run DB Migrations**
-1. Click **Deploy**.
-2. Once deployed, open the **Terminal** tab for the `api` container in Coolify and run:
-   ```bash
-   pnpm --filter @ledger/db db:push
-   pnpm --filter @ledger/db db:seed
-   ```
+#### **Step 5: Deploy**
+1. Click **Deploy**. That's all — there are no migration or seed commands to run.
+2. On start the API creates any missing tables/columns and seeds the default categories and the Super Admin (only if missing). Check the `api` logs for `✅ Seed complete`.
+3. Sign in at `https://app.yourdomain.com/login` with `SUPERADMIN_EMAIL` / `SUPERADMIN_PASSWORD` to reach the backoffice at `/admin`.
 
 ---
 
@@ -72,12 +77,12 @@ If you prefer using Coolify's built-in managed PostgreSQL database UI:
    - Add **+ Add New Resource** -> **Application** -> **Dockerfile**.
    - Set **Dockerfile Location**: `./Dockerfile.api`.
    - Set **Domain**: `https://api.yourdomain.com`.
-   - Set Environment Variables: `DATABASE_URL`, `BETTER_AUTH_SECRET`, `BETTER_AUTH_URL`, `WEB_URL`.
+   - Set Environment Variables: `DATABASE_URL`, `BETTER_AUTH_SECRET`, `BETTER_AUTH_URL`, `WEB_URL`, `SUPERADMIN_EMAIL`, `SUPERADMIN_PASSWORD`.
 
 3. **Step 3: Deploy Next.js Web (`apps/web`)**:
    - Add **+ Add New Resource** -> **Application** -> **Dockerfile**.
    - Set **Dockerfile Location**: `./Dockerfile.web`.
-   - Set Build Argument: `NEXT_PUBLIC_API_URL=https://api.yourdomain.com`.
+   - Set Build Arguments: `NEXT_PUBLIC_API_URL=https://api.yourdomain.com` and (optional) `NEXT_PUBLIC_DONATE_URL=<your donation page>`.
    - Set **Domain**: `https://app.yourdomain.com`.
 
 ---
@@ -88,3 +93,5 @@ When you push new commits to your GitHub repository:
 - Coolify listens to GitHub webhooks.
 - Automatically builds new Docker images without downtime.
 - Preserves PostgreSQL database volumes across deployments.
+- On start, the API only **adds** missing tables/columns and seeds missing defaults — existing users and data are never deleted or overwritten, and the Super Admin password is never reset.
+- **Never run `drizzle-kit push` / `pnpm db:push` against the production database** — it can drop columns or tables.

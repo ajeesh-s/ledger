@@ -56,9 +56,9 @@ export async function buildApp() {
     credentials: true,
   });
 
-  // General rate limit: 100 requests/min per IP
+  // General rate limit: 100 requests/min per IP by default (RATE_LIMIT_MAX overrides, e.g. for local e2e runs)
   await app.register(rateLimit, {
-    max: 100,
+    max: Number(process.env["RATE_LIMIT_MAX"] ?? 100),
     timeWindow: "1 minute",
     keyGenerator: (req) => req.ip,
   });
@@ -76,8 +76,13 @@ export async function buildApp() {
         max: 20,
         timeWindow: "15 minutes",
         keyGenerator: (req: any) => `auth:${req.ip}`,
-        errorResponseBuilder: () => ({
-          error: { code: "RATE_LIMITED", message: "Too many authentication attempts. Please try again later." },
+        // Only credential-bearing calls (sign-in, sign-up, password reset…) count towards the strict
+        // limit. Read-only GETs such as /get-session run on every page load and must not lock users out.
+        allowList: (req: any) => req.method === "GET",
+        errorResponseBuilder: (_req: any, context: any) => ({
+          statusCode: 429,
+          code: "RATE_LIMITED",
+          message: `Too many authentication attempts. Please try again in ${context.after}.`,
         }),
       },
     },

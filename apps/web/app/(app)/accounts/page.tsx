@@ -1,71 +1,99 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
+import { ArrowLeftRight, Archive, Landmark, Pencil, Plus, Receipt, Wallet } from "lucide-react";
+import { format, fromMinorUnits } from "@ledger/core";
 import { fetchApi } from "@/lib/api";
 import { toast } from "@/lib/toast";
-import { Card, CardHeader, CardTitle, CardDescription, CardContent } from "@/components/ui/card";
-import { Button } from "@/components/ui/button";
-import { Input } from "@/components/ui/input";
-import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
-import { AmountInput } from "@/components/AmountInput";
-import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription } from "@/components/ui/dialog";
-import { Badge } from "@/components/ui/badge";
-import { Plus, Wallet, Pencil, Trash2 } from "lucide-react";
-import { motion } from "framer-motion";
 import { useCurrency } from "@/lib/currency-context";
-import { STATIC_WORLD_CURRENCIES, format, fromMinorUnits } from "@ledger/core";
+import { useLedgerRefresh } from "@/lib/use-ledger-refresh";
+import { cn } from "@/lib/utils";
+import { Card } from "@/components/ui/card";
+import { Button } from "@/components/ui/button";
+import { Badge } from "@/components/ui/badge";
+import { Field, Input, NativeSelect } from "@/components/ui/input";
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from "@/components/ui/dialog";
+import { EmptyState, IconTile, PageHeader, Skeleton, StatCard } from "@/components/ui/kit";
+
+const NAME_SUGGESTIONS = ["Everyday", "Bills", "Savings", "Cash", "Credit card"];
+
+type Balance = { balanceMinor: bigint; count: number };
 
 export default function AccountsPage() {
   const { currency: userCurrency } = useCurrency();
   const [loading, setLoading] = useState(true);
   const [accounts, setAccounts] = useState<any[]>([]);
+  const [accountBalances, setAccountBalances] = useState<Record<string, Balance>>({});
+
+  // Create / edit
   const [modalOpen, setModalOpen] = useState(false);
   const [editingAccount, setEditingAccount] = useState<any | null>(null);
-
   const [name, setName] = useState("");
   const [currency, setCurrency] = useState("GBP");
+  const [saving, setSaving] = useState(false);
 
-  const [accountBalances, setAccountBalances] = useState<Record<string, { balanceMinor: bigint; count: number }>>({});
+  // Archive
+  const [archiveTarget, setArchiveTarget] = useState<any | null>(null);
+  const [archiving, setArchiving] = useState(false);
 
-  const loadAccounts = async () => {
+  // Transfer
+  const [transferModalOpen, setTransferModalOpen] = useState(false);
+  const [fromAccount, setFromAccount] = useState("");
+  const [toAccount, setToAccount] = useState("");
+  const [transferAmount, setTransferAmount] = useState("");
+  const [transferNote, setTransferNote] = useState("");
+  const [transferring, setTransferring] = useState(false);
+
+  const loadAccounts = useCallback(async () => {
     setLoading(true);
     try {
       const [res, txRes] = await Promise.all([
         fetchApi<{ data: any[] }>("/v1/accounts"),
-        fetchApi<{ data: any[] }>("/v1/transactions?limit=1000").catch(() => ({ data: [] })),
+        fetchApi<{ data: any[] }>("/v1/transactions?limit=5000").catch(() => ({ data: [] as any[] })),
       ]);
 
       const accs = res.data ?? [];
       setAccounts(accs);
 
-      // Compute balance & count per account
-      const balMap: Record<string, { balanceMinor: bigint; count: number }> = {};
+      // Balance & entry count per account, derived from the ledger
+      const balMap: Record<string, Balance> = {};
       accs.forEach((a) => {
         balMap[a.id] = { balanceMinor: 0n, count: 0 };
       });
-
       (txRes.data ?? []).forEach((tx: any) => {
-        if (tx.accountId && balMap[tx.accountId]) {
-          balMap[tx.accountId]!.balanceMinor += BigInt(tx.amountMinor ?? 0);
-          balMap[tx.accountId]!.count += 1;
+        const entry = tx.accountId ? balMap[tx.accountId] : undefined;
+        if (entry) {
+          entry.balanceMinor += BigInt(tx.amountMinor ?? 0);
+          entry.count += 1;
         }
       });
-
       setAccountBalances(balMap);
-    } catch (err) {
+    } catch (err: any) {
       console.error("Failed to load accounts:", err);
+      toast.error("Couldn't load accounts", err?.message);
     } finally {
       setLoading(false);
     }
-  };
-
-  useEffect(() => {
-    loadAccounts();
   }, []);
 
-  const openCreateModal = () => {
+  useEffect(() => {
+    void loadAccounts();
+  }, [loadAccounts]);
+
+  useLedgerRefresh(loadAccounts);
+
+  /* ── Create / edit ─────────────────────────────────────────────────── */
+
+  const openCreateModal = (presetName = "") => {
     setEditingAccount(null);
-    setName("");
+    setName(presetName);
     setCurrency(userCurrency || "GBP");
     setModalOpen(true);
   };
@@ -77,78 +105,90 @@ export default function AccountsPage() {
     setModalOpen(true);
   };
 
-  const handleSave = async () => {
-    if (!name.trim()) return;
-
+  const handleSave = async (e?: React.FormEvent) => {
+    e?.preventDefault();
+    const trimmed = name.trim();
+    if (!trimmed) return;
+    setSaving(true);
     try {
       if (editingAccount) {
         await fetchApi(`/v1/accounts/${editingAccount.id}`, {
           method: "PATCH",
-          body: JSON.stringify({ name, currency }),
+          body: JSON.stringify({ name: trimmed, currency }),
         });
-        toast.show({ title: "Account Updated", message: `Updated ${name}`, color: "teal" });
+        toast.success("Account updated", trimmed);
       } else {
         await fetchApi("/v1/accounts", {
           method: "POST",
-          body: JSON.stringify({ name, currency }),
+          body: JSON.stringify({ name: trimmed, currency }),
         });
-        toast.show({ title: "Account Created", message: `Created ${name}`, color: "teal" });
+        toast.success("Account created", `${trimmed} is ready to use.`);
       }
       setModalOpen(false);
-      loadAccounts();
+      void loadAccounts();
     } catch (err: any) {
-      toast.show({ title: "Error", message: err.message, color: "red" });
+      toast.error("Couldn't save account", err.message);
+    } finally {
+      setSaving(false);
     }
   };
 
-  const handleDelete = async (id: string, accName: string) => {
-    if (!confirm(`Are you sure you want to archive account "${accName}"?`)) return;
+  /* ── Archive ───────────────────────────────────────────────────────── */
 
+  const handleArchive = async () => {
+    if (!archiveTarget) return;
+    setArchiving(true);
     try {
-      await fetchApi(`/v1/accounts/${id}`, { method: "DELETE" });
-      toast.show({ title: "Account Archived", message: `Archived ${accName}`, color: "gray" });
-      loadAccounts();
+      await fetchApi(`/v1/accounts/${archiveTarget.id}`, { method: "DELETE" });
+      toast.show({ title: "Account archived", message: archiveTarget.name, color: "gray" });
+      setArchiveTarget(null);
+      void loadAccounts();
     } catch (err: any) {
-      toast.show({ title: "Error", message: err.message, color: "red" });
+      toast.error("Couldn't archive account", err.message);
+    } finally {
+      setArchiving(false);
     }
   };
 
-  const [transferModalOpen, setTransferModalOpen] = useState(false);
-  const [fromAccount, setFromAccount] = useState("");
-  const [toAccount, setToAccount] = useState("");
-  const [transferAmount, setTransferAmount] = useState<number | string>(0);
-  const [transferNote, setTransferNote] = useState("");
+  /* ── Transfer ──────────────────────────────────────────────────────── */
 
   const openTransferModal = () => {
     if (accounts.length < 2) {
-      toast.show({ title: "At least 2 accounts required", message: "Create another account to transfer money.", color: "amber" });
+      toast.show({
+        title: "You need two accounts",
+        message: "Create another account to move money between them.",
+        color: "amber",
+      });
       return;
     }
     setFromAccount(accounts[0]?.id || "");
     setToAccount(accounts[1]?.id || "");
-    setTransferAmount(0);
-    setTransferNote("Account Transfer");
+    setTransferAmount("");
+    setTransferNote("Account transfer");
     setTransferModalOpen(true);
   };
 
-  const handleExecuteTransfer = async () => {
+  const handleExecuteTransfer = async (e?: React.FormEvent) => {
+    e?.preventDefault();
     if (!fromAccount || !toAccount || fromAccount === toAccount) {
-      toast.show({ title: "Invalid Selection", message: "Select two different accounts for transfer.", color: "red" });
+      toast.error("Pick two different accounts");
       return;
     }
     const tAmt = Number(transferAmount);
     if (!tAmt || tAmt <= 0) {
-      toast.show({ title: "Invalid Amount", message: "Please enter a valid positive transfer amount.", color: "red" });
+      toast.error("Enter an amount above zero");
       return;
     }
 
+    setTransferring(true);
     try {
       const fromAcc = accounts.find((a) => a.id === fromAccount);
       const toAcc = accounts.find((a) => a.id === toAccount);
-
       const fromMinor = Math.round(-tAmt * 100).toString();
       const toMinor = Math.round(tAmt * 100).toString();
-      const today = new Date().toISOString().split("T")[0]!;
+      // Local date — toISOString() is UTC and dates the transfer yesterday/tomorrow near midnight.
+      const now = new Date();
+      const today = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}-${String(now.getDate()).padStart(2, "0")}`;
 
       // Outflow from source account
       await fetchApi("/v1/transactions", {
@@ -174,210 +214,352 @@ export default function AccountsPage() {
         }),
       });
 
-      toast.show({
-        title: "Transfer Complete!",
-        message: `Transferred ${fromAcc?.currency || "GBP"} ${tAmt.toFixed(2)} from ${fromAcc?.name} to ${toAcc?.name}.`,
-        color: "teal",
-      });
-
+      toast.success(
+        "Transfer complete",
+        `Moved ${format(fromMinorUnits(BigInt(toMinor), fromAcc?.currency || "GBP"))} from ${fromAcc?.name} to ${toAcc?.name}.`
+      );
       setTransferModalOpen(false);
-      loadAccounts();
+      void loadAccounts();
     } catch (err: any) {
-      toast.show({ title: "Error", message: err.message, color: "red" });
+      toast.error("Transfer failed", err.message);
+    } finally {
+      setTransferring(false);
     }
   };
 
+  /* ── Totals ────────────────────────────────────────────────────────── */
+
+  const totals = useMemo(() => {
+    const byCurrency = new Map<string, bigint>();
+    let entries = 0;
+    for (const acc of accounts) {
+      const info = accountBalances[acc.id];
+      byCurrency.set(acc.currency, (byCurrency.get(acc.currency) ?? 0n) + (info?.balanceMinor ?? 0n));
+      entries += info?.count ?? 0;
+    }
+    const primary = byCurrency.has(userCurrency) ? userCurrency : (byCurrency.keys().next().value ?? userCurrency ?? "GBP");
+    const others = [...byCurrency.entries()].filter(([c]) => c !== primary);
+    return { primary, primaryMinor: byCurrency.get(primary) ?? 0n, others, entries };
+  }, [accounts, accountBalances, userCurrency]);
+
+  const initialLoading = loading && accounts.length === 0;
+  const fmt = (minor: bigint, cur: string) => format(fromMinorUnits(minor, cur));
+
   return (
-    <div className="space-y-8">
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-        <div>
-          <h1 className="text-3xl font-extrabold tracking-tight text-slate-900">Account Envelopes</h1>
-          <p className="text-sm font-medium text-slate-500 mt-1">
-            Manage custom accounts for organizing Cash, Credit Cards, and Savings envelopes
-          </p>
-        </div>
+    <div className="space-y-6 lg:space-y-8">
+      <PageHeader
+        title="Accounts"
+        description="Where your money lives — current accounts, cash, cards and savings."
+        actions={
+          accounts.length > 0 ? (
+            <>
+              <Button variant="outline" onClick={openTransferModal}>
+                <ArrowLeftRight />
+                Transfer
+              </Button>
+              <Button onClick={() => openCreateModal()}>
+                <Plus />
+                Add account
+              </Button>
+            </>
+          ) : undefined
+        }
+      />
 
-        <div className="flex items-center gap-2">
-          <Button variant="outline" onClick={openTransferModal} className="border-slate-200">
-            <span>⇄ Transfer Money</span>
-          </Button>
-
-          <Button onClick={openCreateModal}>
-            <Plus className="w-4 h-4 mr-1.5" />
-            <span>Add Account Envelope</span>
-          </Button>
-        </div>
-      </div>
-
-      {loading ? (
-        <div className="py-12 text-center text-slate-400 text-sm">Loading accounts...</div>
+      {initialLoading ? (
+        <>
+          <div className="grid grid-cols-2 gap-3 sm:gap-4 lg:grid-cols-3">
+            {Array.from({ length: 3 }).map((_, i) => (
+              <Skeleton key={i} className={cn("h-[108px] rounded-card", i === 0 && "col-span-2 lg:col-span-1")} />
+            ))}
+          </div>
+          <div className="grid gap-3 sm:grid-cols-2 sm:gap-4 lg:grid-cols-3">
+            {Array.from({ length: 3 }).map((_, i) => (
+              <Skeleton key={i} className="h-40 rounded-card" />
+            ))}
+          </div>
+        </>
       ) : accounts.length === 0 ? (
-        <Card className="p-12 text-center">
-          <div className="flex flex-col items-center gap-3">
-            <Wallet className="w-12 h-12 text-slate-300" />
-            <h3 className="text-lg font-bold text-slate-900">No account envelopes set up yet.</h3>
-            <p className="text-sm text-slate-500 max-w-sm">
-              Create account labels like "Main Account", "Everyday Cash", or "Emergency Savings".
+        <Card className="overflow-hidden p-0 sm:p-0">
+          <div className="hero-surface px-6 py-8 text-center sm:px-10 sm:py-10">
+            <span className="mx-auto grid size-14 place-items-center rounded-2xl bg-white/15 ring-1 ring-white/20">
+              <Wallet className="size-7" />
+            </span>
+            <h2 className="mt-4 text-xl font-semibold tracking-tight sm:text-2xl">Create your first account</h2>
+            <p className="mx-auto mt-2 max-w-md text-sm text-white/75">
+              Every transaction belongs to an account, so you&apos;ll need one before you can log spending. Start with
+              the place your pay lands.
             </p>
-            <Button variant="outline" onClick={openCreateModal} className="mt-2">
-              Create Your First Account
+            <Button size="lg" variant="gold" className="mt-6" onClick={() => openCreateModal()}>
+              <Plus />
+              Add account
             </Button>
+          </div>
+          <div className="space-y-3 p-5 text-center sm:p-6">
+            <p className="text-[13px] text-fg-2">Or start with a common one</p>
+            <div className="flex flex-wrap justify-center gap-2">
+              {NAME_SUGGESTIONS.map((s) => (
+                <Button key={s} variant="outline" size="sm" onClick={() => openCreateModal(s)}>
+                  {s}
+                </Button>
+              ))}
+            </div>
           </div>
         </Card>
       ) : (
-        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-6">
-          {accounts.map((acc) => {
-            const info = accountBalances[acc.id] || { balanceMinor: 0n, count: 0 };
-            const balMoney = fromMinorUnits(info.balanceMinor, acc.currency);
-            const balFormatted = format(balMoney);
+        <>
+          {/* ── Summary ─────────────────────────────────────────────── */}
+          <div className="grid grid-cols-2 gap-3 sm:gap-4 lg:grid-cols-3">
+            <StatCard
+              className="col-span-2 lg:col-span-1"
+              label="Total balance"
+              icon={Landmark}
+              tone={totals.primaryMinor < 0n ? "negative" : "primary"}
+              colorValue={totals.primaryMinor < 0n}
+              value={fmt(totals.primaryMinor, totals.primary)}
+              hint={
+                totals.others.length > 0
+                  ? `Plus ${totals.others.map(([c, m]) => fmt(m, c)).join(", ")}`
+                  : `Across ${accounts.length} ${accounts.length === 1 ? "account" : "accounts"}`
+              }
+            />
+            <StatCard
+              label="Accounts"
+              icon={Wallet}
+              value={accounts.length}
+              hint={accounts.length < 2 ? "Add another to transfer" : "Active"}
+            />
+            <StatCard label="Transactions" icon={Receipt} value={totals.entries} hint="Logged to these accounts" />
+          </div>
 
-            return (
-              <motion.div key={acc.id} whileHover={{ y: -4 }}>
-                <Card className="p-6 bg-white dark:bg-slate-900 border-slate-200 dark:border-slate-800 shadow-sm hover:shadow-md transition-all">
-                  <div className="flex items-start justify-between">
-                    <div className="flex items-center gap-3">
-                      <div className="p-3 rounded-2xl bg-emerald-500/10 text-emerald-600 dark:text-emerald-400">
-                        <Wallet className="w-6 h-6" />
-                      </div>
-                      <div>
-                        <h3 className="text-base font-extrabold text-slate-900 dark:text-slate-100">{acc.name}</h3>
-                        <Badge variant="secondary" className="mt-0.5">{acc.currency}</Badge>
-                      </div>
-                    </div>
-
-                    <div className="flex items-center gap-1">
-                      <Button size="icon" variant="ghost" className="h-8 w-8 text-slate-500 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white" onClick={() => openEditModal(acc)}>
-                        <Pencil className="w-4 h-4" />
-                      </Button>
-                      <Button size="icon" variant="ghost" className="h-8 w-8 text-rose-500 hover:text-rose-700 hover:bg-rose-50 dark:hover:bg-rose-950/30" onClick={() => handleDelete(acc.id, acc.name)}>
-                        <Trash2 className="w-4 h-4" />
-                      </Button>
-                    </div>
-                  </div>
-
-                  <div className="mt-5 pt-4 border-t border-slate-100 dark:border-slate-800 flex items-end justify-between">
-                    <div>
-                      <span className="text-[10px] font-bold uppercase tracking-wider text-slate-400 dark:text-slate-500">Current Balance</span>
-                      <p className={`text-xl font-black tracking-tight ${info.balanceMinor >= 0n ? "text-slate-900 dark:text-white" : "text-rose-600 dark:text-rose-400"}`}>
-                        {balFormatted}
+          {/* ── Account cards ───────────────────────────────────────── */}
+          <div data-tour="accounts" className="stagger grid gap-3 sm:grid-cols-2 sm:gap-4 lg:grid-cols-3">
+            {accounts.map((acc) => {
+              const info = accountBalances[acc.id] ?? { balanceMinor: 0n, count: 0 };
+              const negative = info.balanceMinor < 0n;
+              return (
+                <Card key={acc.id} className="lift flex flex-col gap-5 p-5 sm:p-5">
+                  <div className="flex items-start gap-3">
+                    <IconTile icon={Wallet} tone="primary" className="size-10" />
+                    <div className="min-w-0 flex-1">
+                      <h3 className="truncate text-[15px] font-semibold tracking-tight text-fg">{acc.name}</h3>
+                      <p className="mt-0.5 text-xs text-fg-3">
+                        {info.count} {info.count === 1 ? "transaction" : "transactions"}
                       </p>
                     </div>
-                    <span className="text-xs font-semibold text-slate-500 dark:text-slate-400">
-                      {info.count} {info.count === 1 ? "entry" : "entries"}
-                    </span>
+                    <div className="-mr-2 -mt-2 flex shrink-0 items-center">
+                      <Button
+                        variant="ghost"
+                        size="icon"
+                        onClick={() => openEditModal(acc)}
+                        aria-label={`Edit ${acc.name}`}
+                      >
+                        <Pencil />
+                      </Button>
+                      <Button
+                        variant="ghost"
+                        size="icon"
+                        className="hover:bg-negative-subtle hover:text-negative"
+                        onClick={() => setArchiveTarget(acc)}
+                        aria-label={`Archive ${acc.name}`}
+                      >
+                        <Archive />
+                      </Button>
+                    </div>
+                  </div>
+
+                  <div className="flex items-end justify-between gap-3 border-t border-line pt-4">
+                    <div className="min-w-0">
+                      <p className="text-xs text-fg-3">Balance</p>
+                      <p
+                        className={cn(
+                          "num mt-0.5 truncate text-2xl font-semibold tracking-tight",
+                          negative ? "text-negative" : "text-fg"
+                        )}
+                      >
+                        {fmt(info.balanceMinor, acc.currency)}
+                      </p>
+                    </div>
+                    <Badge variant="secondary">{acc.currency}</Badge>
                   </div>
                 </Card>
-              </motion.div>
-            );
-          })}
-        </div>
+              );
+            })}
+
+            <button
+              type="button"
+              onClick={() => openCreateModal()}
+              className="flex min-h-40 flex-col items-center justify-center gap-2 rounded-card border border-dashed border-line-strong p-5 text-sm font-medium text-fg-2 transition-colors hover:border-accent hover:bg-surface-2/60 hover:text-fg"
+            >
+              <span className="grid size-10 place-items-center rounded-xl bg-surface-2">
+                <Plus className="size-4" />
+              </span>
+              Add account
+            </button>
+          </div>
+        </>
       )}
 
+      {/* ── Create / edit dialog ─────────────────────────────────────── */}
       <Dialog open={modalOpen} onOpenChange={setModalOpen}>
         <DialogContent className="sm:max-w-md">
-          <DialogHeader>
-            <DialogTitle>{editingAccount ? "Edit Account Envelope" : "Add Account Envelope"}</DialogTitle>
-            <DialogDescription>Define envelope details for organizing cashflow</DialogDescription>
-          </DialogHeader>
+          <form onSubmit={handleSave} className="grid gap-5">
+            <DialogHeader>
+              <DialogTitle>{editingAccount ? "Edit account" : "Add account"}</DialogTitle>
+              <DialogDescription>
+                {editingAccount
+                  ? "Rename this account. Its transactions stay as they are."
+                  : "Give it a name you'll recognise when logging spending."}
+              </DialogDescription>
+            </DialogHeader>
 
-          <div className="space-y-4 pt-2">
-            <div className="space-y-1.5">
-              <label className="text-xs font-bold text-slate-700">Account Name *</label>
+            <Field label="Name" htmlFor="account-name">
               <Input
-                placeholder="e.g. Checking, Wallet Cash, Savings"
+                id="account-name"
+                autoFocus
+                placeholder="e.g. Everyday, Cash, Savings"
                 value={name}
+                maxLength={100}
                 onChange={(e) => setName(e.target.value)}
               />
-            </div>
+            </Field>
 
-            <div className="p-3 rounded-2xl bg-slate-100 dark:bg-slate-800 flex items-center justify-between">
-              <div>
-                <span className="text-[10px] font-bold uppercase tracking-wider text-slate-400">Primary System Currency</span>
-                <p className="text-xs font-bold text-slate-900 dark:text-white">Inherits your single account currency ({userCurrency || "GBP"})</p>
+            {!editingAccount && (
+              <div className="-mt-2 flex flex-wrap gap-1.5">
+                {NAME_SUGGESTIONS.map((s) => (
+                  <button
+                    key={s}
+                    type="button"
+                    onClick={() => setName(s)}
+                    className={cn(
+                      "rounded-full border px-3 py-1 text-xs font-medium transition-colors",
+                      name === s
+                        ? "border-primary bg-primary-subtle text-primary-subtle-fg"
+                        : "border-line text-fg-2 hover:bg-surface-2 hover:text-fg"
+                    )}
+                  >
+                    {s}
+                  </button>
+                ))}
               </div>
-              <Badge variant="outline" className="font-extrabold">{userCurrency || "GBP"}</Badge>
+            )}
+
+            <div className="flex items-center justify-between gap-3 rounded-xl bg-surface-2 px-3.5 py-3">
+              <div>
+                <p className="text-[13px] font-medium text-fg">Currency</p>
+                <p className="text-xs text-fg-3">Uses your main currency from Settings</p>
+              </div>
+              <Badge variant="outline" className="num">
+                {currency}
+              </Badge>
             </div>
 
-            <div className="flex justify-end gap-2 pt-2">
-              <Button variant="ghost" onClick={() => setModalOpen(false)}>Cancel</Button>
-              <Button onClick={handleSave}>Save Account</Button>
-            </div>
-          </div>
+            <DialogFooter>
+              <Button type="button" variant="outline" onClick={() => setModalOpen(false)}>
+                Cancel
+              </Button>
+              <Button type="submit" disabled={saving || !name.trim()}>
+                {saving ? "Saving…" : editingAccount ? "Save changes" : "Add account"}
+              </Button>
+            </DialogFooter>
+          </form>
         </DialogContent>
       </Dialog>
 
-      {/* 1-Click Internal Account Transfer Modal */}
-      <Dialog open={transferModalOpen} onOpenChange={setTransferModalOpen}>
-        <DialogContent className="sm:max-w-md">
+      {/* ── Archive confirm ──────────────────────────────────────────── */}
+      <Dialog open={!!archiveTarget} onOpenChange={(open) => !open && setArchiveTarget(null)}>
+        <DialogContent className="sm:max-w-sm">
           <DialogHeader>
-            <DialogTitle>⇄ Transfer Money Between Envelopes</DialogTitle>
+            <DialogTitle>Archive {archiveTarget?.name}?</DialogTitle>
             <DialogDescription>
-              Move money instantly between account envelopes with automated balanced ledger logging
+              It will be hidden from your accounts and from Quick Log. Past transactions are kept.
             </DialogDescription>
           </DialogHeader>
+          <DialogFooter>
+            <Button variant="outline" onClick={() => setArchiveTarget(null)}>
+              Cancel
+            </Button>
+            <Button variant="destructive" onClick={handleArchive} disabled={archiving}>
+              {archiving ? "Archiving…" : "Archive"}
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
 
-          <div className="space-y-4 pt-2">
-            <div className="grid grid-cols-2 gap-3">
-              <div className="space-y-1">
-                <label className="text-xs font-bold text-slate-700">From Account</label>
-                <Select value={fromAccount} onValueChange={setFromAccount}>
-                  <SelectTrigger className="w-full">
-                    <SelectValue />
-                  </SelectTrigger>
-                  <SelectContent>
-                    {accounts.map((acc) => (
-                      <SelectItem key={acc.id} value={acc.id}>
-                        {acc.name} ({acc.currency})
-                      </SelectItem>
-                    ))}
-                  </SelectContent>
-                </Select>
-              </div>
+      {/* ── Transfer dialog ──────────────────────────────────────────── */}
+      <Dialog open={transferModalOpen} onOpenChange={setTransferModalOpen}>
+        <DialogContent className="sm:max-w-md">
+          <form onSubmit={handleExecuteTransfer} className="grid gap-5">
+            <DialogHeader>
+              <DialogTitle>Transfer between accounts</DialogTitle>
+              <DialogDescription>Logs a matching withdrawal and deposit, dated today.</DialogDescription>
+            </DialogHeader>
 
-              <div className="space-y-1">
-                <label className="text-xs font-bold text-slate-700">To Account</label>
-                <Select value={toAccount} onValueChange={setToAccount}>
-                  <SelectTrigger className="w-full">
-                    <SelectValue />
-                  </SelectTrigger>
-                  <SelectContent>
-                    {accounts.map((acc) => (
-                      <SelectItem key={acc.id} value={acc.id}>
-                        {acc.name} ({acc.currency})
-                      </SelectItem>
-                    ))}
-                  </SelectContent>
-                </Select>
-              </div>
+            <div className="grid gap-4 sm:grid-cols-2 sm:gap-3">
+              <Field label="From" htmlFor="transfer-from">
+                <NativeSelect id="transfer-from" value={fromAccount} onChange={(e) => setFromAccount(e.target.value)}>
+                  {accounts.map((acc) => (
+                    <option key={acc.id} value={acc.id}>
+                      {acc.name} ({acc.currency})
+                    </option>
+                  ))}
+                </NativeSelect>
+              </Field>
+              <Field
+                label="To"
+                htmlFor="transfer-to"
+                error={fromAccount && fromAccount === toAccount ? "Choose a different account" : undefined}
+              >
+                <NativeSelect
+                  id="transfer-to"
+                  value={toAccount}
+                  onChange={(e) => setToAccount(e.target.value)}
+                  aria-invalid={!!fromAccount && fromAccount === toAccount}
+                >
+                  {accounts.map((acc) => (
+                    <option key={acc.id} value={acc.id}>
+                      {acc.name} ({acc.currency})
+                    </option>
+                  ))}
+                </NativeSelect>
+              </Field>
             </div>
 
-            <AmountInput
-              label="Transfer Amount"
-              value={transferAmount}
-              onChange={setTransferAmount}
-              quickPills
-              required
-            />
-
-            <div className="space-y-1.5">
-              <label className="text-xs font-bold text-slate-700">Note / Reason</label>
+            <Field label="Amount" htmlFor="transfer-amount">
               <Input
-                placeholder="e.g. Monthly Savings, Buffer Top-Up"
+                id="transfer-amount"
+                type="number"
+                inputMode="decimal"
+                min={0}
+                step="0.01"
+                placeholder="0.00"
+                className="num"
+                value={transferAmount}
+                onChange={(e) => setTransferAmount(e.target.value)}
+              />
+            </Field>
+
+            <Field label="Note" htmlFor="transfer-note" hint="Optional">
+              <Input
+                id="transfer-note"
+                placeholder="e.g. Monthly savings"
                 value={transferNote}
                 onChange={(e) => setTransferNote(e.target.value)}
               />
-            </div>
+            </Field>
 
-            <div className="flex justify-end gap-2 pt-2">
-              <Button variant="ghost" onClick={() => setTransferModalOpen(false)}>Cancel</Button>
-              <Button
-                onClick={handleExecuteTransfer}
-                className="bg-emerald-600 hover:bg-emerald-500 text-white font-bold"
-              >
-                Execute Transfer
+            <DialogFooter>
+              <Button type="button" variant="outline" onClick={() => setTransferModalOpen(false)}>
+                Cancel
               </Button>
-            </div>
-          </div>
+              <Button
+                type="submit"
+                disabled={transferring || !transferAmount || Number(transferAmount) <= 0 || fromAccount === toAccount}
+              >
+                {transferring ? "Transferring…" : "Transfer"}
+              </Button>
+            </DialogFooter>
+          </form>
         </DialogContent>
       </Dialog>
     </div>

@@ -1,412 +1,524 @@
 "use client";
 
-import { useEffect, useState, useMemo } from "react";
-import { fetchApi } from "@/lib/api";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import Link from "next/link";
 import { format, fromMinorUnits } from "@ledger/core";
-import { CategoryAvatar } from "@/components/CategoryAvatar";
-import { motion } from "framer-motion";
-import { Card, CardHeader, CardTitle, CardDescription, CardContent } from "@/components/ui/card";
-import { Button } from "@/components/ui/button";
-import { Badge } from "@/components/ui/badge";
 import {
-  Wallet,
-  TrendingUp,
-  TrendingDown,
-  ShieldCheck,
+  ArrowDownLeft,
+  ArrowUpRight,
+  CalendarDays,
   Flame,
   PieChart,
+  Receipt,
   Repeat,
-  Plus,
   RefreshCw,
-  Sparkles,
-  ArrowUpRight,
-  ArrowDownLeft,
-  Calendar,
+  ShieldCheck,
+  TrendingDown,
+  TrendingUp,
+  Wallet,
+  ChevronRight,
 } from "lucide-react";
-import Link from "next/link";
+import { fetchApi } from "@/lib/api";
 import { useCurrency } from "@/lib/currency-context";
+import { useLedgerRefresh } from "@/lib/use-ledger-refresh";
+import { cn } from "@/lib/utils";
+import { CategoryAvatar } from "@/components/CategoryAvatar";
+import { Card, CardHeader, CardTitle, CardDescription } from "@/components/ui/card";
+import { Button } from "@/components/ui/button";
+import { Badge } from "@/components/ui/badge";
+import { Input } from "@/components/ui/input";
+import { AnimatedValue, EmptyState, PageHeader, SegmentedControl, Skeleton, StatCard } from "@/components/ui/kit";
+import { motion } from "framer-motion";
 
 type TimeframeOption = "today" | "this_week" | "this_month" | "payday_cycle" | "custom";
+
+const TIMEFRAMES: { value: TimeframeOption; label: string }[] = [
+  { value: "today", label: "Today" },
+  { value: "this_week", label: "Week" },
+  { value: "this_month", label: "Month" },
+  { value: "payday_cycle", label: "Pay cycle" },
+  { value: "custom", label: "Custom" },
+];
+
+const TIMEFRAME_LABEL: Record<TimeframeOption, string> = {
+  today: "today",
+  this_week: "this week",
+  this_month: "this month",
+  payday_cycle: "this pay cycle",
+  custom: "the selected range",
+};
+
+function greeting() {
+  const h = new Date().getHours();
+  if (h < 5) return "Good evening";
+  if (h < 12) return "Good morning";
+  if (h < 18) return "Good afternoon";
+  return "Good evening";
+}
 
 export default function DashboardPage() {
   const { currency: userCurrency } = useCurrency();
   const [loading, setLoading] = useState(true);
   const [data, setData] = useState<any | null>(null);
+  const [recent, setRecent] = useState<any[]>([]);
+  const [categories, setCategories] = useState<any[]>([]);
   const [timeframe, setTimeframe] = useState<TimeframeOption>("this_month");
   const [customStartDate, setCustomStartDate] = useState("");
   const [customEndDate, setCustomEndDate] = useState("");
 
-  const loadDashboard = async () => {
+  // The custom range is read through a ref so "Apply range" uses the dates currently in
+  // the inputs (the memoised loader only changes with the timeframe).
+  const customRangeRef = useRef({ start: customStartDate, end: customEndDate });
+  customRangeRef.current = { start: customStartDate, end: customEndDate };
+
+  const loadDashboard = useCallback(async () => {
     setLoading(true);
     try {
       let queryParams = `?timeframe=${timeframe}`;
-      if (timeframe === "custom" && customStartDate && customEndDate) {
-        queryParams += `&startDate=${customStartDate}&endDate=${customEndDate}`;
+      const range = customRangeRef.current;
+      if (timeframe === "custom" && range.start && range.end) {
+        queryParams += `&startDate=${range.start}&endDate=${range.end}`;
       }
-
-      const res = await fetchApi<{ data: any }>(`/v1/dashboard${queryParams}`);
-      setData(res.data);
+      const [dash, tx, cats] = await Promise.all([
+        fetchApi<{ data: any }>(`/v1/dashboard${queryParams}`),
+        fetchApi<{ data: any[] }>(`/v1/transactions?limit=6`).catch(() => ({ data: [] })),
+        fetchApi<{ data: any[] }>(`/v1/categories`).catch(() => ({ data: [] })),
+      ]);
+      setData(dash.data);
+      setRecent(tx.data ?? []);
+      setCategories(cats.data ?? []);
     } catch (err) {
       console.error("Failed to load dashboard:", err);
     } finally {
       setLoading(false);
     }
-  };
-
-  useEffect(() => {
-    loadDashboard();
   }, [timeframe]);
 
+  useEffect(() => {
+    void loadDashboard();
+  }, [loadDashboard]);
+
+  useLedgerRefresh(loadDashboard);
+
+  // Custom starts as "1st of this month → today" so the numbers shown always match the label.
+  const changeTimeframe = (next: TimeframeOption) => {
+    if (next === "custom" && (!customStartDate || !customEndDate)) {
+      const now = new Date();
+      const iso = (d: Date) =>
+        `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+      setCustomStartDate(iso(new Date(now.getFullYear(), now.getMonth(), 1)));
+      setCustomEndDate(iso(now));
+    }
+    setTimeframe(next);
+  };
+
   const currency = data?.currency || userCurrency || "GBP";
+  const money = useCallback(
+    (minor: string | number | bigint | null | undefined) => format(fromMinorUnits(BigInt(minor ?? 0), currency)),
+    [currency]
+  );
 
-  const safeToSpend = useMemo(() => {
-    if (!data?.safeToSpend) return null;
-    const { safeToSpendMinor, incomeMinor, debtReservedMinor, categoryBudgetedMinor } = data.safeToSpend;
+  const sts = data?.safeToSpend;
+  const incomeMinor = Number(sts?.incomeMinor ?? 0);
+  const debtMinor = Number(sts?.debtReservedMinor ?? 0);
+  const budgetedMinor = Number(sts?.categoryBudgetedMinor ?? 0);
+  const safeMinor = Number(sts?.safeToSpendMinor ?? 0);
+  const pct = (v: number) => (incomeMinor > 0 ? Math.max(0, Math.min(100, (v / incomeMinor) * 100)) : 0);
+
+  const slices = useMemo(() => {
+    const list: any[] = [...(data?.categorySpending ?? [])]
+      .map((c) => ({ ...c, value: Number(c.spentMinor) }))
+      .filter((c) => c.value > 0)
+      .sort((a, b) => b.value - a.value);
+    const total = list.reduce((s, c) => s + c.value, 0);
+    if (total === 0) return { items: [], total: 0 };
+    const top = list.slice(0, 6);
+    const rest = list.slice(6);
+    if (rest.length) {
+      top.push({
+        name: `Other (${rest.length})`,
+        value: rest.reduce((s, c) => s + c.value, 0),
+        colour: "var(--chart-8)",
+      });
+    }
     return {
-      safeToSpendFormatted: format(fromMinorUnits(BigInt(safeToSpendMinor), currency)),
-      incomeFormatted: format(fromMinorUnits(BigInt(incomeMinor), currency)),
-      debtReservedFormatted: format(fromMinorUnits(BigInt(debtReservedMinor), currency)),
-      categoryBudgetedFormatted: format(fromMinorUnits(BigInt(categoryBudgetedMinor), currency)),
+      total,
+      items: top.map((c, i) => ({
+        ...c,
+        colour: c.colour || `var(--chart-${(i % 8) + 1})`,
+        share: c.value / total,
+      })),
     };
-  }, [data, currency]);
+  }, [data]);
 
-  // Donut Arc Calculations for Category Pie Chart
-  const pieSlices = useMemo(() => {
-    const list = data?.categorySpending ?? [];
-    if (list.length === 0) return [];
-    const grandTotal = list.reduce((sum: number, c: any) => sum + Number(c.spentMinor), 0);
-    if (grandTotal === 0) return [];
-
-    let currentAngle = 0;
-    return list.map((item: any) => {
-      const val = Number(item.spentMinor);
-      const percentage = Math.round((val / grandTotal) * 100);
-      const angle = (val / grandTotal) * 360;
-
-      const startAngle = currentAngle;
-      const endAngle = currentAngle + angle;
-      currentAngle = endAngle;
-
-      const x1 = Math.cos((Math.PI * (startAngle - 90)) / 180);
-      const y1 = Math.sin((Math.PI * (startAngle - 90)) / 180);
-      const x2 = Math.cos((Math.PI * (endAngle - 90)) / 180);
-      const y2 = Math.sin((Math.PI * (endAngle - 90)) / 180);
-
-      const largeArcFlag = angle > 180 ? 1 : 0;
-      const pathData = `M ${x1} ${y1} A 1 1 0 ${largeArcFlag} 1 ${x2} ${y2}`;
-
-      return {
-        ...item,
-        percentage,
-        spentFormatted: format(fromMinorUnits(BigInt(item.spentMinor), currency)),
-        pathData,
-        colour: item.colour || "#10B981",
-      };
-    });
-  }, [data, currency]);
+  const categoryById = useMemo(() => new Map(categories.map((c) => [c.id, c])), [categories]);
+  const netMinor = Number(data?.netCashflowMinor ?? 0);
+  const periodLabel = TIMEFRAME_LABEL[timeframe];
 
   return (
-    <div className="space-y-8">
-      {/* Top Header & Actions */}
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-        <div>
-          <div className="flex items-center gap-2">
-            <h1 className="text-3xl font-extrabold tracking-tight text-slate-900">Financial Workspace</h1>
-            <Badge variant="default">Live Sync</Badge>
+    <div className="space-y-6 lg:space-y-8">
+      <PageHeader
+        title={greeting()}
+        description={`Here's where your money stands ${periodLabel}.`}
+        actions={
+          <>
+            <SegmentedControl value={timeframe} onChange={changeTimeframe} options={TIMEFRAMES} layoutId="dash-tf" />
+            <Button variant="ghost" size="icon" className="hidden sm:inline-flex" onClick={() => void loadDashboard()} aria-label="Refresh">
+              <RefreshCw className={cn(loading && "animate-spin")} />
+            </Button>
+          </>
+        }
+      />
+
+      {timeframe === "custom" && (
+        <Card className="flex flex-col gap-3 p-4 sm:flex-row sm:items-end sm:p-4">
+          <label className="flex-1 space-y-1.5">
+            <span className="text-[13px] font-medium text-fg">From</span>
+            <Input type="date" value={customStartDate} onChange={(e) => setCustomStartDate(e.target.value)} />
+          </label>
+          <label className="flex-1 space-y-1.5">
+            <span className="text-[13px] font-medium text-fg">To</span>
+            <Input type="date" value={customEndDate} onChange={(e) => setCustomEndDate(e.target.value)} />
+          </label>
+          <Button onClick={() => void loadDashboard()} disabled={!customStartDate || !customEndDate}>
+            Apply range
+          </Button>
+        </Card>
+      )}
+
+      {/* ── Safe to spend hero ─────────────────────────────────────── */}
+      <section data-tour="safe-to-spend" className="hero-surface relative overflow-hidden rounded-3xl p-6 shadow-raised sm:p-8">
+        <div className="grid gap-8 lg:grid-cols-[1.1fr_1fr] lg:items-end">
+          <div>
+            <div className="flex items-center gap-2 text-sm font-medium text-white/75">
+              <ShieldCheck className="size-4" />
+              Safe to spend this cycle
+            </div>
+            {loading && !data ? (
+              <div className="mt-3 h-12 w-56 animate-pulse rounded-xl bg-white/15" />
+            ) : (
+              <p className="num mt-2 text-[44px] font-semibold leading-none tracking-tight sm:text-6xl">
+                <AnimatedValue value={money(sts?.safeToSpendMinor)} duration={1100} />
+              </p>
+            )}
+            <p className="mt-3 max-w-md text-sm text-white/70">
+              What&apos;s left of your monthly income after debt minimums and budgeted envelopes.
+            </p>
           </div>
-          <p className="text-sm font-medium text-slate-500 mt-1">
-            Payday-anchored budget tracking, timeframe analytics & safe-to-spend power
-          </p>
-        </div>
 
-        <div className="flex items-center gap-3">
-          <Button variant="outline" size="icon" onClick={loadDashboard}>
-            <RefreshCw className={`w-4 h-4 text-slate-600 ${loading ? "animate-spin" : ""}`} />
-          </Button>
-
-          <Button asChild>
-            <Link href="/transactions">
-              <Plus className="w-4 h-4 mr-1.5" />
-              <span>Log Transaction</span>
-            </Link>
-          </Button>
+          <div className="space-y-4 rounded-2xl bg-white/[0.08] p-4 ring-1 ring-white/10 backdrop-blur-sm sm:p-5">
+            <div className="flex h-2.5 overflow-hidden rounded-full bg-white/10">
+              {[
+                { cls: "bg-[#ff9a9f]", w: pct(debtMinor) },
+                { cls: "bg-[#e3c67f]", w: pct(budgetedMinor) },
+                { cls: "bg-white", w: pct(Math.max(0, safeMinor)) },
+              ].map((seg, i) => (
+                <motion.span
+                  key={i}
+                  className={seg.cls}
+                  initial={{ width: 0 }}
+                  animate={{ width: `${seg.w}%` }}
+                  transition={{ duration: 0.9, delay: 0.25 + i * 0.12, ease: [0.16, 1, 0.3, 1] }}
+                />
+              ))}
+            </div>
+            <dl className="space-y-2.5 text-sm">
+              <HeroRow label="Monthly income" value={money(sts?.incomeMinor)} />
+              <HeroRow dot="bg-[#ff9a9f]" label="Debt minimums" value={`− ${money(sts?.debtReservedMinor)}`} />
+              <HeroRow dot="bg-[#e3c67f]" label="Budgeted envelopes" value={`− ${money(sts?.categoryBudgetedMinor)}`} />
+              <div className="border-t border-white/15 pt-2.5">
+                <HeroRow dot="bg-white" label="Safe to spend" value={money(sts?.safeToSpendMinor)} strong />
+              </div>
+            </dl>
+            {incomeMinor === 0 && !loading && (
+              <Link href="/settings" className="inline-flex items-center gap-1 text-xs font-medium text-white underline-offset-4 hover:underline">
+                Set your monthly income in Settings <ChevronRight className="size-3.5" />
+              </Link>
+            )}
+          </div>
         </div>
+      </section>
+
+      {/* ── Key stats ──────────────────────────────────────────────── */}
+      <div data-tour="stats" className="grid grid-cols-2 gap-3 sm:gap-4 lg:grid-cols-4">
+        <StatCard
+          label="Spent today"
+          icon={Receipt}
+          tone="negative"
+          loading={loading && !data}
+          value={money(data?.todaySpentMinor)}
+          hint={`${data?.todayTxCount ?? 0} transaction${data?.todayTxCount === 1 ? "" : "s"}`}
+        />
+        <StatCard
+          label="Income"
+          icon={TrendingUp}
+          tone="positive"
+          loading={loading && !data}
+          value={money(data?.periodIncomeMinor)}
+          hint={Number(data?.periodIncomeMinor ?? 0) > 0 ? `Saved ${Math.max(0, data?.netCashflowPercentage ?? 0)}% of it` : `None ${periodLabel}`}
+        />
+        <StatCard
+          label="Spending"
+          icon={Flame}
+          tone="warning"
+          loading={loading && !data}
+          value={money(data?.periodExpenseMinor)}
+          hint={`≈ ${money(data?.dailyBurnRateMinor)} per day`}
+        />
+        <StatCard
+          label="Net cashflow"
+          icon={Wallet}
+          tone={netMinor < 0 ? "negative" : "positive"}
+          colorValue
+          loading={loading && !data}
+          value={`${netMinor > 0 ? "+" : ""}${money(data?.netCashflowMinor)}`}
+          hint={`Over ${data?.windowDays ?? 30} day${data?.windowDays === 1 ? "" : "s"}`}
+        />
       </div>
 
-      {/* Timeframe Filter Bar */}
-      <Card className="p-3 bg-white/90 shadow-xs border-slate-200">
-        <div className="flex flex-col md:flex-row items-center justify-between gap-3">
-          <div className="flex items-center gap-2 text-xs font-bold text-slate-500 uppercase tracking-wider">
-            <Calendar className="w-4 h-4 text-emerald-600" />
-            <span>Timeframe Filter:</span>
-          </div>
+      <div data-tour="spending" className="grid grid-cols-1 gap-4 lg:grid-cols-12 lg:gap-6">
+        {/* ── Spending by category ────────────────────────────────── */}
+        <Card className="min-w-0 lg:col-span-7">
+          <CardHeader>
+            <div>
+              <CardTitle>Where your money went</CardTitle>
+              <CardDescription>Spending by category {periodLabel}</CardDescription>
+            </div>
+            <Button variant="ghost" size="sm" asChild>
+              <Link href="/insights">Insights</Link>
+            </Button>
+          </CardHeader>
 
-          <div className="flex items-center gap-1.5 flex-wrap">
-            {[
-              { id: "today", label: "Today" },
-              { id: "this_week", label: "This Week" },
-              { id: "this_month", label: "This Month" },
-              { id: "payday_cycle", label: "Payday Cycle" },
-              { id: "custom", label: "Custom Range" },
-            ].map((t) => (
-              <button
-                key={t.id}
-                type="button"
-                onClick={() => setTimeframe(t.id as TimeframeOption)}
-                className={`px-3.5 py-1.5 rounded-full text-xs font-bold transition-all cursor-pointer ${
-                  timeframe === t.id
-                    ? "bg-emerald-600 text-white shadow-sm"
-                    : "bg-slate-100 text-slate-600 hover:bg-slate-200"
-                }`}
-              >
-                {t.label}
-              </button>
+          {loading && !data ? (
+            <div className="flex items-center gap-8">
+              <Skeleton className="size-40 rounded-full" />
+              <div className="flex-1 space-y-3">
+                {Array.from({ length: 4 }).map((_, i) => (
+                  <Skeleton key={i} className="h-5" />
+                ))}
+              </div>
+            </div>
+          ) : slices.items.length === 0 ? (
+            <EmptyState
+              icon={PieChart}
+              title="No spending yet"
+              description={`Nothing has been spent ${periodLabel}. Log an expense to see the breakdown.`}
+            />
+          ) : (
+            <div className="grid items-center gap-6 sm:grid-cols-[180px_1fr] sm:gap-8">
+              <Donut items={slices.items} centerLabel="Spent" centerValue={money(slices.total)} />
+              <ul className="stagger space-y-3">
+                {slices.items.map((s: any) => (
+                  <li key={s.name} className="space-y-1.5">
+                    <div className="flex items-center justify-between gap-3 text-sm">
+                      <span className="flex min-w-0 items-center gap-2">
+                        <span className="size-2.5 shrink-0 rounded-full" style={{ backgroundColor: s.colour }} />
+                        <span className="truncate text-fg">{s.name}</span>
+                      </span>
+                      <span className="flex shrink-0 items-baseline gap-2">
+                        <span className="num font-medium text-fg">{money(s.value)}</span>
+                        <span className="num w-9 text-right text-xs text-fg-3">{Math.round(s.share * 100)}%</span>
+                      </span>
+                    </div>
+                    <div className="h-1 overflow-hidden rounded-full bg-surface-2">
+                      <motion.div
+                        className="h-full rounded-full"
+                        initial={{ width: 0 }}
+                        animate={{ width: `${s.share * 100}%` }}
+                        transition={{ duration: 0.8, delay: 0.2, ease: [0.16, 1, 0.3, 1] }}
+                        style={{ backgroundColor: s.colour }}
+                      />
+                    </div>
+                  </li>
+                ))}
+              </ul>
+            </div>
+          )}
+        </Card>
+
+        {/* ── Recent activity ─────────────────────────────────────── */}
+        <Card className="min-w-0 lg:col-span-5">
+          <CardHeader>
+            <div>
+              <CardTitle>Recent activity</CardTitle>
+              <CardDescription>Your latest transactions</CardDescription>
+            </div>
+            <Button variant="ghost" size="sm" asChild>
+              <Link href="/transactions">View all</Link>
+            </Button>
+          </CardHeader>
+
+          {loading && recent.length === 0 ? (
+            <div className="space-y-3">
+              {Array.from({ length: 5 }).map((_, i) => (
+                <div key={i} className="flex items-center gap-3">
+                  <Skeleton className="size-9 rounded-xl" />
+                  <Skeleton className="h-4 flex-1" />
+                  <Skeleton className="h-4 w-16" />
+                </div>
+              ))}
+            </div>
+          ) : recent.length === 0 ? (
+            <EmptyState
+              icon={Receipt}
+              title="No transactions yet"
+              description="Press N or tap + to log your first one."
+            />
+          ) : (
+            <ul className="stagger -mx-2 divide-y divide-line">
+              {recent.map((tx) => {
+                const cat = categoryById.get(tx.categoryId);
+                const amt = Number(tx.amountMinor);
+                const isIncome = amt > 0;
+                return (
+                  <li key={tx.id} className="flex items-center gap-3 rounded-lg px-2 py-2.5 transition-colors hover:bg-surface-2/60">
+                    {cat ? (
+                      <CategoryAvatar iconKey={cat.iconKey} colour={cat.colour} size={36} />
+                    ) : (
+                      <span
+                        className={cn(
+                          "grid size-9 place-items-center rounded-[10px]",
+                          isIncome ? "bg-positive-subtle text-positive" : "bg-surface-2 text-fg-2"
+                        )}
+                      >
+                        {isIncome ? <ArrowDownLeft className="size-4" /> : <ArrowUpRight className="size-4" />}
+                      </span>
+                    )}
+                    <div className="min-w-0 flex-1">
+                      <p className="truncate text-sm font-medium text-fg">{tx.note || cat?.name || "Transaction"}</p>
+                      <p className="truncate text-xs text-fg-3">
+                        {cat?.name ?? (isIncome ? "Income" : "Uncategorised")} ·{" "}
+                        {new Date(`${tx.occurredOn}T00:00:00`).toLocaleDateString(undefined, {
+                          day: "numeric",
+                          month: "short",
+                        })}
+                      </p>
+                    </div>
+                    <span className={cn("num text-sm font-medium", isIncome ? "text-positive" : "text-fg")}>
+                      {isIncome ? "+" : "−"}
+                      {format(fromMinorUnits(BigInt(Math.abs(amt)), tx.currency || currency))}
+                    </span>
+                  </li>
+                );
+              })}
+            </ul>
+          )}
+        </Card>
+      </div>
+
+      {/* ── Recurring commitments ───────────────────────────────────── */}
+      <Card>
+        <CardHeader>
+          <div>
+            <CardTitle>Recurring bills</CardTitle>
+            <CardDescription>
+              {data?.subscriptions?.length ?? 0} active ·{" "}
+              <span className="num font-medium text-fg">{money(data?.recurringMonthlyMinor)}</span> per month
+            </CardDescription>
+          </div>
+          <Button variant="ghost" size="sm" asChild>
+            <Link href="/subscriptions">Manage</Link>
+          </Button>
+        </CardHeader>
+        {(data?.subscriptions ?? []).length === 0 ? (
+          <EmptyState
+            icon={Repeat}
+            title="No recurring bills"
+            description="Track subscriptions and regular bills so they're accounted for before payday."
+            className="py-8"
+          />
+        ) : (
+          <div className="stagger grid gap-2 sm:grid-cols-2 lg:grid-cols-3">
+            {(data?.subscriptions ?? []).slice(0, 6).map((sub: any) => (
+              <div key={sub.id} className="lift flex items-center gap-3 rounded-xl border border-transparent bg-surface-2/60 p-3">
+                <span className="grid size-9 place-items-center rounded-xl bg-surface text-fg-2 shadow-card">
+                  <CalendarDays className="size-4" />
+                </span>
+                <div className="min-w-0 flex-1">
+                  <p className="truncate text-sm font-medium text-fg">{sub.name}</p>
+                  <p className="text-xs capitalize text-fg-3">
+                    {sub.frequency}
+                    {sub.frequency === "monthly" && sub.billingDay ? ` · day ${sub.billingDay}` : ""}
+                  </p>
+                </div>
+                <Badge variant="secondary" className="num">
+                  {money(sub.amountMinor)}
+                </Badge>
+              </div>
             ))}
-          </div>
-        </div>
-
-        {timeframe === "custom" && (
-          <div className="flex items-center gap-3 pt-3 border-t border-slate-100 mt-3">
-            <input
-              type="date"
-              value={customStartDate}
-              onChange={(e) => setCustomStartDate(e.target.value)}
-              className="px-3 py-1.5 rounded-xl border border-slate-200 text-xs font-semibold text-slate-800"
-            />
-            <span className="text-xs font-bold text-slate-400">to</span>
-            <input
-              type="date"
-              value={customEndDate}
-              onChange={(e) => setCustomEndDate(e.target.value)}
-              className="px-3 py-1.5 rounded-xl border border-slate-200 text-xs font-semibold text-slate-800"
-            />
-            <Button size="sm" onClick={loadDashboard}>Apply</Button>
           </div>
         )}
       </Card>
 
-      {/* Safe-To-Spend Hero Card */}
-      {safeToSpend && (
-        <Card className="glass-card-hero overflow-hidden relative">
-          <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-6 relative z-10">
-            <div className="space-y-2">
-              <div className="flex items-center gap-2">
-                <div className="p-2 rounded-xl bg-white/10 backdrop-blur-md">
-                  <ShieldCheck className="w-5 h-5 text-emerald-300" />
-                </div>
-                <span className="text-xs font-extrabold tracking-wider uppercase text-emerald-200">
-                  SAFE-TO-SPEND POWER
-                </span>
-              </div>
-
-              <h2 className="text-4xl sm:text-5xl font-extrabold tracking-tight">
-                {safeToSpend.safeToSpendFormatted}
-              </h2>
-              <p className="text-xs font-medium text-emerald-100/90 maw-xl">
-                Unreserved cash available to spend freely after accounting for debt servicing & budget reserves.
-              </p>
-            </div>
-
-            <div className="bg-white/10 backdrop-blur-md rounded-2xl p-4 space-y-2 border border-white/15 min-w-[280px]">
-              <div className="flex justify-between items-center text-xs">
-                <span className="text-emerald-200 font-medium">Baseline Monthly Income</span>
-                <span className="font-bold">{safeToSpend.incomeFormatted}</span>
-              </div>
-              <div className="flex justify-between items-center text-xs">
-                <span className="text-emerald-200 font-medium">High-APR Debt Reserved</span>
-                <span className="font-bold text-rose-300">− {safeToSpend.debtReservedFormatted}</span>
-              </div>
-              <div className="flex justify-between items-center text-xs">
-                <span className="text-emerald-200 font-medium">Allocated Category Budgets</span>
-                <span className="font-bold text-amber-300">− {safeToSpend.categoryBudgetedFormatted}</span>
-              </div>
-            </div>
-          </div>
-        </Card>
+      {netMinor < 0 && !loading && (
+        <div className="flex items-start gap-3 rounded-2xl border border-negative/20 bg-negative-subtle p-4 text-sm">
+          <TrendingDown className="mt-0.5 size-4 shrink-0 text-negative" />
+          <p className="text-fg">
+            You&apos;ve spent more than you earned {periodLabel}.{" "}
+            <Link href="/budget" className="font-medium text-accent underline-offset-4 hover:underline">
+              Review your budget
+            </Link>
+          </p>
+        </div>
       )}
+    </div>
+  );
+}
 
-      {/* Metric Cards Row */}
-      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
-        {/* Today's Spending */}
-        <Card className="p-5">
-          <div className="flex items-center justify-between">
-            <span className="text-xs font-extrabold text-slate-400 uppercase tracking-wider">Today's Spending</span>
-            <div className="p-2 rounded-xl bg-rose-50 text-rose-600">
-              <TrendingDown className="w-4 h-4" />
-            </div>
-          </div>
-          <div className="mt-3">
-            <h3 className="text-2xl font-extrabold text-slate-900">
-              {format(fromMinorUnits(BigInt(data?.todaySpentMinor ?? 0), currency))}
-            </h3>
-            <p className="text-xs font-semibold text-slate-400 mt-0.5">
-              {data?.todayTxCount ?? 0} transactions logged today
-            </p>
-          </div>
-        </Card>
+function HeroRow({ label, value, dot, strong }: { label: string; value: string; dot?: string; strong?: boolean }) {
+  return (
+    <div className="flex items-center justify-between gap-4">
+      <dt className="flex items-center gap-2 text-white/70">
+        <span className={cn("size-2 rounded-full", dot ?? "bg-transparent")} />
+        {label}
+      </dt>
+      <dd className={cn("num", strong ? "font-semibold text-white" : "text-white/90")}>{value}</dd>
+    </div>
+  );
+}
 
-        {/* Period Income */}
-        <Card className="p-5">
-          <div className="flex items-center justify-between">
-            <span className="text-xs font-extrabold text-slate-400 uppercase tracking-wider">Period Income</span>
-            <div className="p-2 rounded-xl bg-emerald-50 text-emerald-600">
-              <TrendingUp className="w-4 h-4" />
-            </div>
-          </div>
-          <div className="mt-3">
-            <h3 className="text-2xl font-extrabold text-slate-900">
-              {format(fromMinorUnits(BigInt(data?.periodIncomeMinor ?? 0), currency))}
-            </h3>
-            <Badge variant="default" className="mt-1">
-              +{data?.netCashflowPercentage ?? 0}% Net Rate
-            </Badge>
-          </div>
-        </Card>
-
-        {/* Daily Burn Rate */}
-        <Card className="p-5">
-          <div className="flex items-center justify-between">
-            <span className="text-xs font-extrabold text-slate-400 uppercase tracking-wider">Daily Burn Rate</span>
-            <div className="p-2 rounded-xl bg-amber-50 text-amber-600">
-              <Flame className="w-4 h-4" />
-            </div>
-          </div>
-          <div className="mt-3">
-            <h3 className="text-2xl font-extrabold text-slate-900">
-              {format(fromMinorUnits(BigInt(data?.dailyBurnRateMinor ?? 0), currency))}/day
-            </h3>
-            <p className="text-xs font-semibold text-slate-400 mt-0.5">
-              Total spent: {format(fromMinorUnits(BigInt(data?.periodExpenseMinor ?? 0), currency))}
-            </p>
-          </div>
-        </Card>
-
-        {/* Net Cashflow */}
-        <Card className="p-5">
-          <div className="flex items-center justify-between">
-            <span className="text-xs font-extrabold text-slate-400 uppercase tracking-wider">Net Cashflow</span>
-            <div className="p-2 rounded-xl bg-cyan-50 text-cyan-600">
-              <Wallet className="w-4 h-4" />
-            </div>
-          </div>
-          <div className="mt-3">
-            <h3 className="text-2xl font-extrabold text-emerald-600">
-              {format(fromMinorUnits(BigInt(data?.netCashflowMinor ?? 0), currency))}
-            </h3>
-            <p className="text-xs font-semibold text-slate-400 mt-0.5">
-              Over {data?.windowDays ?? 30} days window
-            </p>
-          </div>
-        </Card>
-      </div>
-
-      {/* Main Analytics Row: Pie Chart & Recurring Commitments */}
-      <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
-        {/* Category Spending Pie Chart */}
-        <Card className="lg:col-span-7">
-          <CardHeader className="flex flex-row items-center justify-between">
-            <div className="flex items-center gap-2.5">
-              <div className="p-2 rounded-xl bg-emerald-50 text-emerald-600">
-                <PieChart className="w-5 h-5" />
-              </div>
-              <div>
-                <CardTitle>Category Spending Pie Chart</CardTitle>
-                <CardDescription>Breakdown by category for selected timeframe</CardDescription>
-              </div>
-            </div>
-
-            <Badge variant="outline">{pieSlices.length} Categories</Badge>
-          </CardHeader>
-
-          <CardContent>
-            {pieSlices.length === 0 ? (
-              <div className="py-12 text-center text-slate-400 text-sm font-semibold">
-                No expense transactions logged for this timeframe.
-              </div>
-            ) : (
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-6 items-center pt-2">
-                {/* SVG Donut */}
-                <div className="relative flex justify-center items-center">
-                  <svg viewBox="-1.2 -1.2 2.4 2.4" className="w-48 h-48 transform -rotate-90">
-                    {pieSlices.map((slice: any, i: number) => (
-                      <path
-                        key={i}
-                        d={slice.pathData}
-                        fill="none"
-                        stroke={slice.colour}
-                        strokeWidth="0.36"
-                        className="transition-all hover:opacity-80"
-                      />
-                    ))}
-                  </svg>
-                  <div className="absolute inset-0 flex flex-col items-center justify-center text-center">
-                    <span className="text-[10px] font-extrabold uppercase tracking-wider text-slate-400">TOTAL</span>
-                    <span className="text-sm font-extrabold text-slate-900">
-                      {format(fromMinorUnits(BigInt(data?.periodExpenseMinor ?? 0), currency))}
-                    </span>
-                  </div>
-                </div>
-
-                {/* Legend List */}
-                <div className="space-y-2.5">
-                  {pieSlices.map((slice: any, i: number) => (
-                    <div key={i} className="flex items-center justify-between text-xs font-bold">
-                      <div className="flex items-center gap-2">
-                        <div className="w-3 h-3 rounded-full shrink-0" style={{ backgroundColor: slice.colour }} />
-                        <span className="text-slate-800 truncate max-w-[120px]">{slice.name}</span>
-                      </div>
-                      <span className="text-slate-500">{slice.percentage}%</span>
-                    </div>
-                  ))}
-                </div>
-              </div>
-            )}
-          </CardContent>
-        </Card>
-
-        {/* Recurring Commitments Summary */}
-        <Card className="lg:col-span-5">
-          <CardHeader className="flex flex-row items-center justify-between">
-            <div className="flex items-center gap-2.5">
-              <div className="p-2 rounded-xl bg-purple-50 text-purple-600">
-                <Repeat className="w-5 h-5" />
-              </div>
-              <div>
-                <CardTitle>Recurring Commitments</CardTitle>
-                <CardDescription>Subscriptions & auto-logged bills</CardDescription>
-              </div>
-            </div>
-
-            <Button variant="ghost" size="sm" asChild>
-              <Link href="/subscriptions">Manage</Link>
-            </Button>
-          </CardHeader>
-
-          <CardContent className="space-y-3">
-            <div className="flex items-center justify-between p-3 rounded-xl bg-purple-50/60 border border-purple-100 text-xs font-bold">
-              <span className="text-purple-900">Active Recurring Expenses ({data?.subscriptions?.length ?? 0})</span>
-              <span className="text-purple-700 font-extrabold">
-                {format(fromMinorUnits(BigInt(data?.recurringMonthlyMinor ?? 0), currency))}/mo
-              </span>
-            </div>
-
-            <div className="space-y-2 max-h-60 overflow-y-auto pr-1">
-              {(data?.subscriptions ?? []).slice(0, 5).map((sub: any) => (
-                <div key={sub.id} className="flex items-center justify-between p-3 rounded-xl bg-slate-50 hover:bg-slate-100/80 transition-colors">
-                  <div className="space-y-0.5">
-                    <p className="text-xs font-bold text-slate-900">{sub.name}</p>
-                    <p className="text-[10px] text-slate-400 font-medium capitalize">
-                      {sub.frequency} • Due Day {sub.billingDay}
-                    </p>
-                  </div>
-                  <Badge variant="secondary">
-                    {format(fromMinorUnits(BigInt(sub.amountMinor), currency))}
-                  </Badge>
-                </div>
-              ))}
-            </div>
-          </CardContent>
-        </Card>
+function Donut({
+  items,
+  centerLabel,
+  centerValue,
+}: {
+  items: { name: string; colour: string; share: number }[];
+  centerLabel: string;
+  centerValue: string;
+}) {
+  const r = 42;
+  const c = 2 * Math.PI * r;
+  const gap = items.length > 1 ? 1.5 : 0;
+  const offsets = items.reduce<number[]>((acc, s, i) => [...acc, i === 0 ? 0 : acc[i - 1]! + items[i - 1]!.share * c], []);
+  return (
+    <div className="relative mx-auto size-44">
+      <svg viewBox="0 0 100 100" className="size-full -rotate-90">
+        <circle cx="50" cy="50" r={r} fill="none" stroke="var(--surface-2)" strokeWidth="10" />
+        {items.map((s, i) => {
+          const len = Math.max(0, s.share * c - gap);
+          return (
+            <motion.circle
+              key={s.name}
+              cx="50"
+              cy="50"
+              r={r}
+              fill="none"
+              stroke={s.colour}
+              strokeWidth="10"
+              strokeDashoffset={-offsets[i]!}
+              strokeLinecap="butt"
+              initial={{ strokeDasharray: `0 ${c}` }}
+              animate={{ strokeDasharray: `${len} ${c - len}` }}
+              transition={{ duration: 0.7, delay: 0.15 + i * 0.08, ease: [0.16, 1, 0.3, 1] }}
+            >
+              <title>{`${s.name}: ${Math.round(s.share * 100)}%`}</title>
+            </motion.circle>
+          );
+        })}
+      </svg>
+      <div className="absolute inset-0 flex flex-col items-center justify-center">
+        <span className="text-xs text-fg-3">{centerLabel}</span>
+        <span className="num text-base font-semibold text-fg">{centerValue}</span>
       </div>
     </div>
   );

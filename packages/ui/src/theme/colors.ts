@@ -7,87 +7,87 @@ export type MantineColorsTuple = [
   string, string, string, string, string
 ];
 
-// ─── Ink (Slate dark / text ramp) ──────────────────────────────────────────
+// ─── Ink (warm near-black text ramp) ─────────────────────────────
 export const inkRamp: MantineColorsTuple = [
-  "#F8FAFC", // [0]
-  "#F1F5F9", // [1]
-  "#E2E8F0", // [2]
-  "#CBD5E1", // [3]
-  "#94A3B8", // [4]
-  "#64748B", // [5]
-  "#475569", // [6]
-  "#334155", // [7]
-  "#1E293B", // [8]
-  "#0F172A", // [9] ← brand ink
+  "#FAF8F7", // [0]
+  "#F6F2F1", // [1]
+  "#EBE4E3", // [2]
+  "#DCD1D0", // [3]
+  "#8F8083", // [4]
+  "#66575A", // [5]
+  "#4A3E41", // [6]
+  "#33282B", // [7]
+  "#241B1E", // [8]
+  "#1F1416", // [9] ← brand ink
 ];
 
-// ─── Paper (Clean off-white slate — page background in light mode) ────────
+// ─── Paper (warm off-white page background) ─────────────────────────────
 export const paperRamp: MantineColorsTuple = [
   "#FFFFFF", // [0]
-  "#FAFAFA", // [1]
-  "#F8FAFC", // [2] ← brand paper
-  "#F1F5F9", // [3]
-  "#E2E8F0", // [4]
-  "#CBD5E1", // [5]
-  "#94A3B8", // [6]
-  "#64748B", // [7]
-  "#475569", // [8]
-  "#334155", // [9]
+  "#FDFCFB", // [1]
+  "#FAF8F7", // [2] ← brand paper
+  "#F6F2F1", // [3]
+  "#EEE8E7", // [4]
+  "#DCD1D0", // [5]
+  "#8F8083", // [6]
+  "#66575A", // [7]
+  "#4A3E41", // [8]
+  "#33282B", // [9]
 ];
 
-// ─── Accent (Emerald / Teal — primary financial accent) ──────────────────────
+// ─── Accent (Calm Coins burgundy — primary brand accent) ─────────────────────────────
 export const accentRamp: MantineColorsTuple = [
-  "#F0FDF4", // [0]
-  "#CCFBF1", // [1]
-  "#99F6E4", // [2]
-  "#5EEAD4", // [3]
-  "#2DD4BF", // [4]
-  "#14B8A6", // [5] ← dark primary
-  "#0F766E", // [6] ← light primary
-  "#0D9488", // [7]
-  "#115E59", // [8]
-  "#042F2E", // [9]
+  "#FCF3F5", // [0]
+  "#F7E3E7", // [1]
+  "#EDC2CC", // [2]
+  "#DB93A3", // [3] ← dark primary
+  "#C4657B", // [4]
+  "#A8425A", // [5]
+  "#8A3044", // [6]
+  "#6A2331", // [7] ← light primary
+  "#4D1821", // [8]
+  "#2E0E14", // [9]
 ];
 
-// ─── Positive (Income, under budget) ─────────────────────────────────────────
+// ─── Positive (income, under budget) ─────────────────────────────
 export const positiveRamp: MantineColorsTuple = [
-  "#ECFDF5", // [0]
-  "#D1FAE5", // [1]
-  "#A7F3D0", // [2]
-  "#6EE7B7", // [3]
-  "#34D399", // [4]
-  "#10B981", // [5] ← brand positive
-  "#059669", // [6]
-  "#047857", // [7]
-  "#065F46", // [8]
-  "#064E3B", // [9]
+  "#E5F3EA", // [0]
+  "#C9E8D4", // [1]
+  "#A1D6B4", // [2]
+  "#74C394", // [3]
+  "#5CC98A", // [4]
+  "#2F9A5E", // [5]
+  "#1F7A47", // [6] ← brand positive
+  "#196339", // [7]
+  "#134D2C", // [8]
+  "#0D361F", // [9]
 ];
 
-// ─── Negative (Expenses, over budget — refined Rose) ─────────────────────────
+// ─── Negative (expenses, over budget) ─────────────────────────────
 export const negativeRamp: MantineColorsTuple = [
-  "#FFF1F2", // [0]
-  "#FFE4E6", // [1]
-  "#FECDD3", // [2]
-  "#FDA4AF", // [3]
-  "#FB7185", // [4]
-  "#F43F5E", // [5]
-  "#E11D48", // [6] ← brand negative
-  "#BE123C", // [7]
-  "#9F1239", // [8]
-  "#881337", // [9]
+  "#FBE8E9", // [0]
+  "#F7CDD0", // [1]
+  "#F0A3A8", // [2]
+  "#FF7A7F", // [3]
+  "#E2545C", // [4]
+  "#D13C45", // [5]
+  "#C2303A", // [6] ← brand negative
+  "#9E2730", // [7]
+  "#7A1E25", // [8]
+  "#56151A", // [9]
 ];
 
-// ─── Neutral Slate ramp ──────────────────────────────────────────────────────
+// ─── Neutral (warm neutral ramp) ─────────────────────────────
 export const neutralRamp: MantineColorsTuple = [
-  "#F8FAFC", // [0]
-  "#F1F5F9", // [1]
-  "#E2E8F0", // [2]
-  "#CBD5E1", // [3]
-  "#94A3B8", // [4]
-  "#64748B", // [5]
-  "#475569", // [6]
-  "#334155", // [7]
-  "#1E293B", // [8] ← dark mode surface-2
-  "#131C2E", // [9] ← dark mode surface
+  "#FAF8F7", // [0]
+  "#F6F2F1", // [1]
+  "#EEE8E7", // [2]
+  "#DCD1D0", // [3]
+  "#BFAFB3", // [4]
+  "#8F8083", // [5]
+  "#66575A", // [6]
+  "#433639", // [7]
+  "#2A2023", // [8] ← dark mode surface-2
+  "#1B1416", // [9] ← dark mode surface
 ];
 

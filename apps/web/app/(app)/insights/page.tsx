@@ -1,30 +1,112 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
+import Link from "next/link";
+import type { Route } from "next";
 import { fetchApi } from "@/lib/api";
 import { format, fromMinorUnits } from "@ledger/core";
-import { Card, CardHeader, CardTitle, CardDescription, CardContent } from "@/components/ui/card";
+import { useLedgerRefresh } from "@/lib/use-ledger-refresh";
+import { cn } from "@/lib/utils";
+import { Card } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
-import { Sparkles, AlertTriangle, TrendingUp, TrendingDown, RefreshCw, BarChart3, PieChart, ShieldCheck, Wallet } from "lucide-react";
-import { motion } from "framer-motion";
+import { EmptyState, IconTile, PageHeader, SectionHeader, Skeleton, StatCard } from "@/components/ui/kit";
+import {
+  AlertTriangle,
+  ChevronRight,
+  Info,
+  PieChart,
+  RefreshCw,
+  ShieldCheck,
+  Sparkles,
+  TrendingDown,
+  TrendingUp,
+  Wallet,
+  type LucideIcon,
+} from "lucide-react";
 import { useCurrency } from "@/lib/currency-context";
-import { ProLockBanner } from "@/components/ProLockBanner";
+
+type Tone = "info" | "warning" | "negative" | "positive";
+
+interface InsightView {
+  key: string;
+  tone: Tone;
+  title: string;
+  body: string;
+  detail?: string | undefined;
+  link?: { href: Route; label: string } | undefined;
+}
+
+const TONE: Record<Tone, { icon: LucideIcon; label: string; badge: "info" | "warning" | "destructive" | "positive" }> = {
+  info: { icon: Info, label: "Tip", badge: "info" },
+  warning: { icon: AlertTriangle, label: "Heads up", badge: "warning" },
+  negative: { icon: AlertTriangle, label: "Needs attention", badge: "destructive" },
+  positive: { icon: Sparkles, label: "Good news", badge: "positive" },
+};
+
+/** Turn a rule result from the API into plain-language copy. Falls back to the API text for unknown rules. */
+function toView(item: any, i: number): InsightView {
+  const p = item?.payload ?? item ?? {};
+  const severity: string = p.severity ?? item?.type ?? "info";
+  const tone: Tone = severity === "critical" ? "negative" : severity === "warning" ? "warning" : severity === "positive" ? "positive" : "info";
+  const key = item?.ruleKey ?? `insight-${i}`;
+
+  switch (item?.ruleKey) {
+    case "overbudget_risk": {
+      const cats: any[] = p.categories ?? [];
+      const n = cats.length;
+      return {
+        key,
+        tone,
+        title: n === 1 ? "One budget has run over" : `${n} budgets have run over`,
+        body: "You've spent more than you planned in these categories this pay cycle.",
+        detail: cats.map((c) => c.name).filter(Boolean).join(", ") || undefined,
+        link: { href: "/budget" as Route, label: "Review budget" },
+      };
+    }
+    case "safe_to_spend_warning":
+      return severity === "critical"
+        ? {
+            key,
+            tone,
+            title: "Your plans add up to more than you earn",
+            body: "Debt minimums and budgets are higher than your monthly income. Trimming a budget will bring this back in line.",
+            link: { href: "/budget" as Route, label: "Adjust budget" },
+          }
+        : {
+            key,
+            tone,
+            title: "Not much left to spend",
+            body: "Your safe-to-spend amount is under 10% of your monthly income.",
+            link: { href: "/dashboard" as Route, label: "See breakdown" },
+          };
+    case "debt_avalanche_opportunity":
+      return {
+        key,
+        tone,
+        title: "Pay off your priciest debt first",
+        body: `One of your debts charges ${p.highestApr ?? "high"}% interest. Putting any extra money there first saves you the most.`,
+        link: { href: "/debts" as Route, label: "Open payoff plan" },
+      };
+    default:
+      return {
+        key,
+        tone,
+        title: p.title ?? "Insight",
+        body: p.description ?? "",
+      };
+  }
+}
 
 export default function InsightsPage() {
   const { currency: userCurrency } = useCurrency();
   const [loading, setLoading] = useState(true);
-  const [userPlan, setUserPlan] = useState<"free" | "pro">("pro");
   const [insights, setInsights] = useState<any[]>([]);
   const [trends, setTrends] = useState<any | null>(null);
 
-  const loadInsights = async () => {
+  const loadInsights = useCallback(async () => {
     setLoading(true);
     try {
-      const meRes = await fetchApi<{ data: any }>("/v1/users/me").catch(() => null);
-      if (meRes?.data?.planTier) {
-        setUserPlan(meRes.data.planTier === "pro" ? "pro" : "free");
-      }
 
       const [res, trendsRes] = await Promise.all([
         fetchApi<{ data: any[] }>("/v1/insights"),
@@ -37,192 +119,213 @@ export default function InsightsPage() {
     } finally {
       setLoading(false);
     }
-  };
-
-  useEffect(() => {
-    loadInsights();
   }, []);
 
-  const totalIncomeMinor = BigInt(trends?.summary?.totalIncomeMinor ?? 0);
-  const totalExpenseMinor = BigInt(trends?.summary?.totalExpenseMinor ?? 0);
-  const netCashflowMinor = BigInt(trends?.summary?.netCashflowMinor ?? 0);
+  useEffect(() => {
+    void loadInsights();
+  }, [loadInsights]);
 
-  const categoryBreakdown = trends?.categoryBreakdown ?? [];
-  const grandExpenseTotal = categoryBreakdown.reduce((sum: number, c: any) => sum + Number(c.totalMinor), 0);
+  useLedgerRefresh(loadInsights);
 
-  if (!loading && userPlan === "free") {
-    return (
-      <ProLockBanner
-        title="Algorithmic Insights & Cashflow Analytics"
-        description="Predictive payday analytics, algorithmic overspending alerts, and real-time category expense breakdowns."
-        features={[
-          "Algorithmic Overspending Warnings",
-          "Visual Category Expense Breakdown",
-          "Payday Cycle Cashflow Projections",
-          "High-Velocity Spend Anomaly Detection",
-        ]}
-      />
-    );
-  }
+  const money = useCallback(
+    (minor: string | number | bigint | null | undefined) => format(fromMinorUnits(BigInt(minor ?? 0), userCurrency)),
+    [userCurrency]
+  );
+
+  const totalIncomeMinor = Number(trends?.summary?.totalIncomeMinor ?? 0);
+  const totalExpenseMinor = Number(trends?.summary?.totalExpenseMinor ?? 0);
+  const netCashflowMinor = Number(trends?.summary?.netCashflowMinor ?? 0);
+
+  const breakdown = useMemo(() => {
+    const list = [...(trends?.categoryBreakdown ?? [])]
+      .map((c: any) => ({ ...c, value: Number(c.totalMinor) }))
+      .filter((c) => c.value > 0)
+      .sort((a, b) => b.value - a.value);
+    const total = list.reduce((s, c) => s + c.value, 0);
+    const top = list.length <= 8 ? list : list.slice(0, 7);
+    const rest = list.length <= 8 ? [] : list.slice(7);
+    if (rest.length) {
+      top.push({ categoryId: "other", name: `Other (${rest.length})`, value: rest.reduce((s, c) => s + c.value, 0) });
+    }
+    return {
+      total,
+      items: top.map((c, i) => ({ ...c, colour: `var(--chart-${(i % 8) + 1})`, share: total > 0 ? c.value / total : 0 })),
+    };
+  }, [trends]);
+
+  const views = useMemo(() => {
+    const v = insights.map(toView);
+    if (trends && totalIncomeMinor > 0 && netCashflowMinor > 0) {
+      const pct = Math.round((netCashflowMinor / totalIncomeMinor) * 100);
+      v.push({
+        key: "derived-saving",
+        tone: "positive",
+        title: "You're keeping more than you spend",
+        body: `So far you've held on to ${pct}% of the money that came in. Nice work.`,
+      });
+    } else if (trends && totalIncomeMinor > 0 && netCashflowMinor < 0) {
+      v.push({
+        key: "derived-overspend",
+        tone: "warning",
+        title: "Spending is ahead of income",
+        body: `You've spent ${money(-netCashflowMinor)} more than came in across all your transactions.`,
+        link: { href: "/transactions" as Route, label: "See transactions" },
+      });
+    }
+    const order: Record<Tone, number> = { negative: 0, warning: 1, info: 2, positive: 3 };
+    return v.sort((a, b) => order[a.tone] - order[b.tone]);
+  }, [insights, trends, totalIncomeMinor, netCashflowMinor, money]);
+
+  const showSkeleton = loading && !trends && insights.length === 0;
 
   return (
-    <div className="space-y-8">
-      {/* Header */}
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-        <div>
-          <div className="flex items-center gap-2">
-            <h1 className="text-3xl font-extrabold tracking-tight text-slate-900 dark:text-white">Financial Insights & Analytics</h1>
-            <Badge variant="default" className="bg-emerald-600 text-white">Live Engine</Badge>
-          </div>
-          <p className="text-sm font-medium text-slate-500 dark:text-slate-400 mt-1">
-            Algorithmic warnings for overspending, category breakdown, and payday projections
-          </p>
-        </div>
+    <div className="space-y-6 lg:space-y-8">
+      <PageHeader
+        title="Insights"
+        description="What stands out in your money right now, in plain words."
+        actions={
+          <Button variant="outline" size="icon" onClick={() => void loadInsights()} aria-label="Refresh insights">
+            <RefreshCw className={cn(loading && "animate-spin")} />
+          </Button>
+        }
+      />
 
-        <Button
-          variant="outline"
-          size="icon"
-          onClick={loadInsights}
-          className="bg-white dark:bg-slate-900 border-slate-200 dark:border-slate-800"
-        >
-          <RefreshCw className={`w-4 h-4 text-slate-600 dark:text-slate-400 ${loading ? "animate-spin" : ""}`} />
-        </Button>
-      </div>
-
-      {/* Analytics Trends Row */}
-      <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
-        <Card className="p-5 bg-white dark:bg-slate-900 border-slate-200 dark:border-slate-800 shadow-sm">
-          <div className="flex items-center justify-between">
-            <span className="text-xs font-extrabold uppercase tracking-wider text-slate-400 dark:text-slate-500">Total Income (+)</span >
-            <div className="p-2 rounded-xl bg-emerald-500/10 text-emerald-600 dark:text-emerald-400">
-              <TrendingUp className="w-4 h-4" />
-            </div>
+      {/* ── Insight cards ───────────────────────────────────────────── */}
+      <section data-tour="insights" className="space-y-3">
+        <SectionHeader title="For you" />
+        {showSkeleton ? (
+          <div className="grid gap-3 md:grid-cols-2">
+            <Skeleton className="h-28" />
+            <Skeleton className="h-28" />
           </div>
-          <div className="mt-3">
-            <h3 className="text-2xl font-extrabold text-emerald-600 dark:text-emerald-400">
-              {format(fromMinorUnits(totalIncomeMinor, userCurrency))}
-            </h3>
-            <p className="text-xs font-semibold text-slate-400 dark:text-slate-500 mt-0.5">Aggregated inflow deposits</p>
-          </div>
-        </Card>
-
-        <Card className="p-5 bg-white dark:bg-slate-900 border-slate-200 dark:border-slate-800 shadow-sm">
-          <div className="flex items-center justify-between">
-            <span className="text-xs font-extrabold uppercase tracking-wider text-slate-400 dark:text-slate-500">Total Expenses (−)</span>
-            <div className="p-2 rounded-xl bg-rose-500/10 text-rose-600 dark:text-rose-400">
-              <TrendingDown className="w-4 h-4" />
-            </div>
-          </div>
-          <div className="mt-3">
-            <h3 className="text-2xl font-extrabold text-rose-600 dark:text-rose-400">
-              {format(fromMinorUnits(totalExpenseMinor, userCurrency))}
-            </h3>
-            <p className="text-xs font-semibold text-slate-400 dark:text-slate-500 mt-0.5">Aggregated category outflows</p>
-          </div>
-        </Card>
-
-        <Card className="p-5 bg-white dark:bg-slate-900 border-slate-200 dark:border-slate-800 shadow-sm">
-          <div className="flex items-center justify-between">
-            <span className="text-xs font-extrabold uppercase tracking-wider text-slate-400 dark:text-slate-500">Net Cashflow</span>
-            <div className={`p-2 rounded-xl ${netCashflowMinor >= 0n ? "bg-emerald-500/10 text-emerald-600 dark:text-emerald-400" : "bg-rose-500/10 text-rose-600 dark:text-rose-400"}`}>
-              <Wallet className="w-4 h-4" />
-            </div>
-          </div>
-          <div className="mt-3">
-            <h3 className={`text-2xl font-extrabold ${netCashflowMinor >= 0n ? "text-slate-900 dark:text-white" : "text-rose-600 dark:text-rose-400"}`}>
-              {format(fromMinorUnits(netCashflowMinor, userCurrency))}
-            </h3>
-            <p className="text-xs font-semibold text-slate-400 dark:text-slate-500 mt-0.5">Overall net margin</p>
-          </div>
-        </Card>
-      </div>
-
-      {/* Category Spending Breakdown Visualizer */}
-      {categoryBreakdown.length > 0 && (
-        <Card className="p-6 bg-white dark:bg-slate-900 border-slate-200 dark:border-slate-800 shadow-sm">
-          <div className="flex items-center gap-2 mb-5">
-            <PieChart className="w-5 h-5 text-emerald-600 dark:text-emerald-400" />
-            <h2 className="text-lg font-extrabold text-slate-900 dark:text-white">Category Expense Allocation</h2>
-          </div>
-
-          <div className="space-y-4">
-            {categoryBreakdown.map((cat: any) => {
-              const catMinor = BigInt(cat.totalMinor);
-              const percentage = grandExpenseTotal > 0 ? Math.round((Number(catMinor) / grandExpenseTotal) * 100) : 0;
-              const formatted = format(fromMinorUnits(catMinor, userCurrency));
-
+        ) : views.length === 0 ? (
+          <Card className="p-0 sm:p-0">
+            {totalIncomeMinor === 0 && totalExpenseMinor === 0 ? (
+              <EmptyState
+                icon={Sparkles}
+                title="Nothing to show yet"
+                description="Log some income and spending, set a budget or add a debt, and tips about your money will appear here."
+                action={
+                  <Button variant="outline" asChild>
+                    <Link href="/budget">Set up a budget</Link>
+                  </Button>
+                }
+              />
+            ) : (
+              <EmptyState
+                icon={ShieldCheck}
+                title="All clear"
+                description="Nothing needs your attention. Your budgets, debts and spending look healthy."
+              />
+            )}
+          </Card>
+        ) : (
+          <div className="stagger grid gap-3 md:grid-cols-2">
+            {views.map((v) => {
+              const t = TONE[v.tone];
               return (
-                <div key={cat.categoryId} className="space-y-1.5">
-                  <div className="flex items-center justify-between text-xs font-bold">
-                    <span className="text-slate-800 dark:text-slate-200 flex items-center gap-2">
-                      <span className="w-2.5 h-2.5 rounded-full inline-block" style={{ backgroundColor: cat.colour }} />
-                      <span>{cat.name}</span>
-                    </span>
-                    <span className="text-slate-900 dark:text-white">
-                      {formatted} <span className="text-slate-400 font-normal">({percentage}%)</span>
-                    </span>
+                <Card key={v.key} className="flex gap-3.5 p-4 sm:p-5">
+                  <IconTile icon={t.icon} tone={v.tone} />
+                  <div className="min-w-0 flex-1">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <h3 className="text-sm font-semibold text-fg">{v.title}</h3>
+                      <Badge variant={t.badge}>{t.label}</Badge>
+                    </div>
+                    <p className="mt-1 text-[13px] leading-relaxed text-fg-2">{v.body}</p>
+                    {v.detail && <p className="mt-1 text-xs text-fg-3">{v.detail}</p>}
+                    {v.link && (
+                      <Link
+                        href={v.link.href}
+                        className="mt-2 inline-flex min-h-8 items-center gap-1 text-[13px] font-medium text-accent hover:underline"
+                      >
+                        {v.link.label}
+                        <ChevronRight className="size-3.5" />
+                      </Link>
+                    )}
                   </div>
-                  <div className="h-2 w-full bg-slate-100 dark:bg-slate-800 rounded-full overflow-hidden">
-                    <div
-                      className="h-full rounded-full transition-all duration-500"
-                      style={{ width: `${percentage}%`, backgroundColor: cat.colour }}
-                    />
-                  </div>
-                </div>
+                </Card>
               );
             })}
           </div>
-        </Card>
-      )}
+        )}
+      </section>
 
-      {/* Algorithmic Warnings & Recommended Actions */}
-      <div>
-        <h2 className="text-lg font-extrabold text-slate-900 dark:text-white mb-4 flex items-center gap-2">
-          <Sparkles className="w-5 h-5 text-emerald-600 dark:text-emerald-400" />
-          <span>Algorithmic Warnings & Envelope Status</span>
-        </h2>
+      {/* ── Totals ──────────────────────────────────────────────────── */}
+      <section className="space-y-3">
+        <SectionHeader title="All-time totals" description="Across every transaction you've logged." />
+        <div className="grid grid-cols-2 gap-3 sm:gap-4 lg:grid-cols-3">
+          <StatCard
+            label="Money in"
+            icon={TrendingUp}
+            tone="positive"
+            loading={showSkeleton}
+            value={`+${money(totalIncomeMinor)}`}
+            colorValue
+          />
+          <StatCard label="Money out" icon={TrendingDown} tone="warning" loading={showSkeleton} value={money(totalExpenseMinor)} />
+          <StatCard
+            className="col-span-2 lg:col-span-1"
+            label="Left over"
+            icon={Wallet}
+            tone={netCashflowMinor < 0 ? "negative" : "positive"}
+            colorValue
+            loading={showSkeleton}
+            value={`${netCashflowMinor > 0 ? "+" : ""}${money(netCashflowMinor)}`}
+            hint={totalIncomeMinor > 0 ? `${Math.round((netCashflowMinor / totalIncomeMinor) * 100)}% of money in` : undefined}
+          />
+        </div>
+      </section>
 
-        {loading ? (
-          <div className="py-12 text-center text-slate-400 text-sm font-semibold">Analyzing cashflow & envelopes...</div>
-        ) : insights.length === 0 ? (
-          <Card className="p-12 text-center bg-white dark:bg-slate-900 border-slate-200 dark:border-slate-800">
-            <div className="flex flex-col items-center gap-3">
-              <ShieldCheck className="w-12 h-12 text-emerald-500" />
-              <h3 className="text-lg font-bold text-slate-900 dark:text-white">All clear! No financial alerts detected.</h3>
-              <p className="text-sm text-slate-500 dark:text-slate-400 max-w-sm">
-                Your envelope allocations, debt servicing, and subscription spending are within normal bounds.
-              </p>
-            </div>
-          </Card>
-        ) : (
-          <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
-            {insights.map((item, i) => (
-              <motion.div key={i} whileHover={{ y: -4 }}>
-                <Card className="p-6 bg-white dark:bg-slate-900 border-slate-200 dark:border-slate-800 shadow-sm">
-                  <div className="flex items-start gap-4">
-                    <div className={`p-3 rounded-2xl shrink-0 ${
-                      item.type === "warning" ? "bg-amber-500/10 text-amber-600 dark:text-amber-400" : "bg-emerald-500/10 text-emerald-600 dark:text-emerald-400"
-                    }`}>
-                      {item.type === "warning" ? <AlertTriangle className="w-6 h-6" /> : <Sparkles className="w-6 h-6" />}
-                    </div>
-
-                    <div className="space-y-1">
-                      <div className="flex items-center gap-2">
-                        <h3 className="text-base font-extrabold text-slate-900 dark:text-white">{item.title}</h3>
-                        <Badge variant={item.type === "warning" ? "destructive" : "default"}>
-                          {item.type}
-                        </Badge>
-                      </div>
-
-                      <p className="text-sm text-slate-600 dark:text-slate-400 font-medium leading-relaxed">{item.description}</p>
-                    </div>
-                  </div>
-                </Card>
-              </motion.div>
+      {/* ── Category breakdown ──────────────────────────────────────── */}
+      <Card>
+        <SectionHeader
+          title="Where your money goes"
+          description="Spending by category, all time."
+          className="mb-5"
+        />
+        {showSkeleton ? (
+          <div className="space-y-4">
+            <Skeleton className="h-3 w-full rounded-full" />
+            {[0, 1, 2, 3].map((i) => (
+              <Skeleton key={i} className="h-5 w-full" />
             ))}
           </div>
+        ) : breakdown.items.length === 0 ? (
+          <EmptyState
+            icon={PieChart}
+            className="py-8"
+            title="No spending yet"
+            description="Once you log some expenses, you'll see which categories take the most."
+          />
+        ) : (
+          <div className="space-y-5">
+            <div className="flex h-3 overflow-hidden rounded-full bg-surface-3" aria-hidden>
+              {breakdown.items.map((c) => (
+                <span key={c.categoryId} style={{ width: `${c.share * 100}%`, backgroundColor: c.colour }} />
+              ))}
+            </div>
+            <ul className="space-y-3.5">
+              {breakdown.items.map((c) => (
+                <li key={c.categoryId} className="space-y-1.5">
+                  <div className="flex items-center justify-between gap-3 text-sm">
+                    <span className="flex min-w-0 items-center gap-2 text-fg">
+                      <span className="size-2.5 shrink-0 rounded-full" style={{ backgroundColor: c.colour }} />
+                      <span className="truncate">{c.name}</span>
+                    </span>
+                    <span className="shrink-0 text-fg">
+                      <span className="num font-medium">{money(c.value)}</span>
+                      <span className="num ml-1.5 text-xs text-fg-3">{Math.round(c.share * 100)}%</span>
+                    </span>
+                  </div>
+                  <div className="h-1.5 overflow-hidden rounded-full bg-surface-3">
+                    <div className="h-full rounded-full" style={{ width: `${c.share * 100}%`, backgroundColor: c.colour }} />
+                  </div>
+                </li>
+              ))}
+            </ul>
+          </div>
         )}
-      </div>
+      </Card>
     </div>
   );
 }

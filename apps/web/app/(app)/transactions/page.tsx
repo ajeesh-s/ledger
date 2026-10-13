@@ -1,44 +1,62 @@
 "use client";
 
-import { useEffect, useState, useMemo, useCallback } from "react";
+import { useEffect, useState, useMemo, useCallback, useRef } from "react";
 import { fetchApi } from "@/lib/api";
-import { format, fromMinorUnits, toMinorUnits } from "@ledger/core";
+import { format, fromMinorUnits } from "@ledger/core";
 import { toast } from "@/lib/toast";
+import { cn } from "@/lib/utils";
+import { useCurrency } from "@/lib/currency-context";
+import { useLedgerRefresh } from "@/lib/use-ledger-refresh";
 import { CategoryAvatar } from "@/components/CategoryAvatar";
-import { CategorySelect } from "@/components/CategorySelect";
+import { CategorySelect, dedupeCategories } from "@/components/CategorySelect";
 import { AmountInput } from "@/components/AmountInput";
-import { Card, CardHeader, CardTitle, CardDescription, CardContent } from "@/components/ui/card";
+import { Card } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
-import { Input } from "@/components/ui/input";
+import { Field, Input } from "@/components/ui/input";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
-import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
-import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription } from "@/components/ui/dialog";
+import {
+  Dialog,
+  DialogContent,
+  DialogHeader,
+  DialogTitle,
+  DialogDescription,
+  DialogFooter,
+} from "@/components/ui/dialog";
 import { Switch } from "@/components/ui/switch";
 import { Badge } from "@/components/ui/badge";
+import { EmptyState, PageHeader, ProgressBar, SegmentedControl, Skeleton, StatCard } from "@/components/ui/kit";
 import {
   Plus,
   Search,
-  Filter,
+  SlidersHorizontal,
   Trash2,
-  Pencil,
-  Check,
-  X,
-  Zap,
   ArrowUpRight,
   ArrowDownLeft,
   Receipt,
-  CornerDownRight,
-  Calendar,
   RotateCcw,
-  Sparkles,
   Download,
   TrendingUp,
-  TrendingDown,
-  PieChart,
-  FileSpreadsheet,
+  Wallet,
+  X,
 } from "lucide-react";
-import { motion, AnimatePresence } from "framer-motion";
-import { useCurrency } from "@/lib/currency-context";
+
+/* ── Helpers ───────────────────────────────────────────────────────────── */
+
+/** YYYY-MM-DD in the user's local timezone (toISOString() shifts to UTC and can be off by a day). */
+const isoDate = (d: Date) =>
+  `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+
+const todayIso = () => isoDate(new Date());
+
+/** The date one billing period after `ymd` (month-end clamped), for a repeating transaction's next charge. */
+function nextPeriodDate(ymd: string, frequency: string) {
+  const [y, m, d] = ymd.split("-").map(Number) as [number, number, number];
+  if (frequency === "weekly") return isoDate(new Date(y, m - 1, d + 7));
+  const targetYear = frequency === "yearly" ? y + 1 : y;
+  const targetMonth = frequency === "yearly" ? m - 1 : m;
+  const lastDay = new Date(targetYear, targetMonth + 1, 0).getDate();
+  return isoDate(new Date(targetYear, targetMonth, Math.min(d, lastDay)));
+}
 
 const getPresetDates = (preset: string, period: any) => {
   const today = new Date();
@@ -46,89 +64,141 @@ const getPresetDates = (preset: string, period: any) => {
   const month = today.getMonth();
 
   if (preset === "payday_cycle" && period?.startDate && period?.endDate) {
-    return { start: period.startDate, end: period.endDate };
+    return { start: period.startDate as string, end: period.endDate as string };
   }
   if (preset === "this_month") {
-    const start = new Date(year, month, 1).toISOString().split("T")[0]!;
-    const end = new Date(year, month + 1, 0).toISOString().split("T")[0]!;
-    return { start, end };
+    return { start: isoDate(new Date(year, month, 1)), end: isoDate(new Date(year, month + 1, 0)) };
   }
   if (preset === "last_30_days") {
     const startObj = new Date(today);
     startObj.setDate(startObj.getDate() - 30);
-    const start = startObj.toISOString().split("T")[0]!;
-    const end = today.toISOString().split("T")[0]!;
-    return { start, end };
+    return { start: isoDate(startObj), end: isoDate(today) };
   }
   if (preset === "this_quarter") {
     const qMonth = Math.floor(month / 3) * 3;
-    const start = new Date(year, qMonth, 1).toISOString().split("T")[0]!;
-    const end = new Date(year, qMonth + 3, 0).toISOString().split("T")[0]!;
-    return { start, end };
+    return { start: isoDate(new Date(year, qMonth, 1)), end: isoDate(new Date(year, qMonth + 3, 0)) };
   }
   if (preset === "this_year") {
-    const start = `${year}-01-01`;
-    const end = `${year}-12-31`;
-    return { start, end };
+    return { start: `${year}-01-01`, end: `${year}-12-31` };
   }
   return { start: "", end: "" };
 };
+
+type Kind = "expense" | "income";
+type KindFilter = "all" | Kind;
+type DatePreset = "payday_cycle" | "this_month" | "last_30_days" | "this_quarter" | "this_year" | "all" | "custom";
+
+const TIMEFRAMES: { value: DatePreset; label: string }[] = [
+  { value: "all", label: "All time" },
+  { value: "payday_cycle", label: "Pay cycle" },
+  { value: "this_month", label: "This month" },
+  { value: "last_30_days", label: "30 days" },
+  { value: "this_quarter", label: "Quarter" },
+  { value: "this_year", label: "Year" },
+  { value: "custom", label: "Custom" },
+];
+
+const KIND_OPTIONS: { value: KindFilter; label: string }[] = [
+  { value: "all", label: "All" },
+  { value: "expense", label: "Expenses" },
+  { value: "income", label: "Income" },
+];
+
+/** Fetch the whole filtered set at once so totals, day groups and CSV cover every match. */
+const FETCH_LIMIT = 5000;
+const PAGE_SIZE = 50;
+
+function dayLabel(iso: string) {
+  const d = new Date(`${iso}T00:00:00`);
+  const today = new Date();
+  const yesterday = new Date();
+  yesterday.setDate(today.getDate() - 1);
+  if (iso === isoDate(today)) return "Today";
+  if (iso === isoDate(yesterday)) return "Yesterday";
+  return d.toLocaleDateString(undefined, {
+    weekday: "short",
+    day: "numeric",
+    month: "short",
+    ...(d.getFullYear() !== today.getFullYear() ? { year: "numeric" } : {}),
+  });
+}
+
+function shortDate(iso?: string | null) {
+  if (!iso) return "";
+  return new Date(`${iso}T00:00:00`).toLocaleDateString(undefined, { day: "numeric", month: "short" });
+}
+
+const isTyping = () => {
+  const el = document.activeElement as HTMLElement | null;
+  return (
+    el instanceof HTMLInputElement ||
+    el instanceof HTMLTextAreaElement ||
+    el instanceof HTMLSelectElement ||
+    !!el?.isContentEditable
+  );
+};
+
+/* ── Page ──────────────────────────────────────────────────────────────── */
 
 export default function TransactionsPage() {
   const { currency: userCurrency, symbol } = useCurrency();
   const [loading, setLoading] = useState(true);
   const [transactions, setTransactions] = useState<any[]>([]);
+  const [serverTotal, setServerTotal] = useState(0);
   const [accounts, setAccounts] = useState<any[]>([]);
   const [categories, setCategories] = useState<any[]>([]);
   const [currentPayPeriod, setCurrentPayPeriod] = useState<any | null>(null);
 
-  // Expanded Filters
+  // Filters
   const [search, setSearch] = useState("");
+  const [appliedSearch, setAppliedSearch] = useState("");
   const [filterAccount, setFilterAccount] = useState<string>("all");
   const [filterCategory, setFilterCategory] = useState<string>("all");
-  const [filterKind, setFilterKind] = useState<"all" | "expense" | "income">("all");
-  const [datePreset, setDatePreset] = useState<string>("all");
+  const [filterKind, setFilterKind] = useState<KindFilter>("all");
+  const [datePreset, setDatePreset] = useState<DatePreset>("all");
   const [startDate, setStartDate] = useState<string>("");
   const [endDate, setEndDate] = useState<string>("");
+  const [filtersOpen, setFiltersOpen] = useState(false);
+  const searchRef = useRef<HTMLInputElement>(null);
 
-  // Pagination
-  const [page, setPage] = useState(1);
-  const [totalCount, setTotalCount] = useState(0);
-  const limit = 20;
+  // Client-side paging over the fetched set
+  const [visibleCount, setVisibleCount] = useState(PAGE_SIZE);
 
-  // Modal State
+  // Create dialog
   const [modalOpen, setModalOpen] = useState(false);
   const [accountId, setAccountId] = useState<string>("");
   const [categoryId, setCategoryId] = useState<string>("");
-  const [kind, setKind] = useState<"expense" | "income">("expense");
-  const [amount, setAmount] = useState<number | string>(0);
-  const [occurredOn, setOccurredOn] = useState(new Date().toISOString().split("T")[0]!);
+  const [kind, setKind] = useState<Kind>("expense");
+  const [amount, setAmount] = useState<number | string>("");
+  const [occurredOn, setOccurredOn] = useState(todayIso());
   const [note, setNote] = useState("");
   const [isRecurring, setIsRecurring] = useState(false);
   const [frequency, setFrequency] = useState<string>("monthly");
+  const [saving, setSaving] = useState(false);
 
-  // Inline Editing State
-  const [editingId, setEditingId] = useState<string | null>(null);
+  // Edit dialog
+  const [editingTx, setEditingTx] = useState<any | null>(null);
   const [editOccurredOn, setEditOccurredOn] = useState("");
   const [editNote, setEditNote] = useState("");
   const [editCategoryId, setEditCategoryId] = useState<string>("");
   const [editAccountId, setEditAccountId] = useState<string>("");
   const [editAmount, setEditAmount] = useState<number | string>(0);
+  const [editSaving, setEditSaving] = useState(false);
 
-  // Inline Quick Add State
-  const [quickKind, setQuickKind] = useState<"expense" | "income">("expense");
-  const [quickOccurredOn, setQuickOccurredOn] = useState(new Date().toISOString().split("T")[0]!);
+  // Inline quick add
+  const [quickKind, setQuickKind] = useState<Kind>("expense");
+  const [quickOccurredOn, setQuickOccurredOn] = useState(todayIso());
   const [quickNote, setQuickNote] = useState("");
   const [quickCategoryId, setQuickCategoryId] = useState<string>("");
   const [quickAccountId, setQuickAccountId] = useState<string>("");
-  const [quickAmount, setQuickAmount] = useState<number | string>(0);
+  const [quickAmount, setQuickAmount] = useState<number | string>("");
   const [quickLoading, setQuickLoading] = useState(false);
 
-  // Budget envelope health state
+  // Budget envelope health
   const [budgetAllocationsMap, setBudgetAllocationsMap] = useState<Record<string, bigint>>({});
   const [categorySpentMap, setCategorySpentMap] = useState<Record<string, bigint>>({});
 
-  const loadData = async () => {
+  const loadData = useCallback(async () => {
     setLoading(true);
     try {
       const [accRes, catRes, periodRes] = await Promise.all([
@@ -137,7 +207,7 @@ export default function TransactionsPage() {
         fetchApi<{ data: any }>("/v1/budget/periods/current"),
       ]);
       setAccounts(accRes.data ?? []);
-      setCategories(catRes.data ?? []);
+      setCategories(dedupeCategories(catRes.data ?? []));
       const period = periodRes.data ?? null;
       setCurrentPayPeriod(period);
 
@@ -157,7 +227,7 @@ export default function TransactionsPage() {
         (periodTxRes.data ?? []).forEach((tx: any) => {
           const amt = BigInt(tx.amountMinor ?? 0);
           if (amt < 0n && tx.categoryId) {
-            spentMap[tx.categoryId] = (spentMap[tx.categoryId] || 0n) + (-amt);
+            spentMap[tx.categoryId] = (spentMap[tx.categoryId] || 0n) + -amt;
           }
         });
         setCategorySpentMap(spentMap);
@@ -165,15 +235,17 @@ export default function TransactionsPage() {
 
       let effectiveStart = startDate;
       let effectiveEnd = endDate;
-
       if (datePreset !== "custom" && datePreset !== "all") {
         const computed = getPresetDates(datePreset, period);
         effectiveStart = computed.start;
         effectiveEnd = computed.end;
+      } else if (datePreset === "all") {
+        effectiveStart = "";
+        effectiveEnd = "";
       }
 
-      let url = `/v1/transactions?limit=${limit}&offset=${(page - 1) * limit}`;
-      if (search) url += `&search=${encodeURIComponent(search)}`;
+      let url = `/v1/transactions?limit=${FETCH_LIMIT}&offset=0`;
+      if (appliedSearch) url += `&search=${encodeURIComponent(appliedSearch)}`;
       if (filterAccount && filterAccount !== "all") url += `&accountId=${filterAccount}`;
       if (filterCategory && filterCategory !== "all") url += `&categoryId=${filterCategory}`;
       if (effectiveStart) url += `&startDate=${effectiveStart}`;
@@ -189,77 +261,50 @@ export default function TransactionsPage() {
       }
 
       setTransactions(items);
-      setTotalCount(txRes.meta?.total ?? 0);
-    } catch (err) {
+      setServerTotal(Number(txRes.meta?.total ?? items.length));
+    } catch (err: any) {
       console.error("Failed to load transactions:", err);
+      toast.error("Couldn't load transactions", err?.message);
     } finally {
       setLoading(false);
     }
-  };
+  }, [appliedSearch, filterAccount, filterCategory, filterKind, datePreset, startDate, endDate]);
+
+  useEffect(() => {
+    setVisibleCount(PAGE_SIZE);
+    void loadData();
+  }, [loadData]);
+
+  // Refresh after a transaction is logged from the global Quick Log.
+  useLedgerRefresh(loadData);
+
+  // Debounced search-as-you-type (Enter applies immediately).
+  useEffect(() => {
+    const t = setTimeout(() => setAppliedSearch(search.trim()), 350);
+    return () => clearTimeout(t);
+  }, [search]);
 
   const resetFilters = () => {
     setSearch("");
+    setAppliedSearch("");
     setFilterAccount("all");
     setFilterCategory("all");
     setFilterKind("all");
     setDatePreset("all");
     setStartDate("");
     setEndDate("");
-    setPage(1);
   };
-
-  useEffect(() => {
-    loadData();
-  }, [page, filterAccount, filterCategory, filterKind, datePreset, startDate, endDate]);
-
-  // Keyboard shortcut Ctrl+N
-  useEffect(() => {
-    const handleKeyDown = (e: KeyboardEvent) => {
-      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "n") {
-        e.preventDefault();
-        openCreateModal();
-      }
-    };
-    window.addEventListener("keydown", handleKeyDown);
-    return () => window.removeEventListener("keydown", handleKeyDown);
-  }, [accounts]);
 
   const categoryMap = useMemo(() => new Map(categories.map((c) => [c.id, c])), [categories]);
   const accountMap = useMemo(() => new Map(accounts.map((a) => [a.id, a])), [accounts]);
 
-  const getCategoryOptions = useCallback(
-    (targetKind: "expense" | "income") => {
-      const filtered = categories.filter((c) => c.kind === targetKind);
-      const parents = filtered.filter((c) => !c.parentId);
-      const subMap = new Map<string, any[]>();
-
-      filtered.forEach((c) => {
-        if (c.parentId) {
-          const arr = subMap.get(c.parentId) || [];
-          arr.push(c);
-          subMap.set(c.parentId, arr);
-        }
-      });
-
-      const options: { value: string; label: string; cat: any }[] = [];
-
-      parents.forEach((parent) => {
-        options.push({ value: parent.id, label: parent.name, cat: parent });
-        const subs = subMap.get(parent.id) || [];
-        subs.forEach((sub) => {
-          options.push({ value: sub.id, label: `↳ ${sub.name} (${parent.name})`, cat: sub });
-        });
-      });
-
-      return options;
-    },
-    [categories]
+  const money = useCallback(
+    (minor: bigint, cur?: string | null) => format(fromMinorUnits(minor, cur || userCurrency || "GBP")),
+    [userCurrency]
   );
 
-  const modalCategoryOptions = useMemo(() => getCategoryOptions(kind), [getCategoryOptions, kind]);
-  const quickCategoryOptions = useMemo(() => getCategoryOptions(quickKind), [getCategoryOptions, quickKind]);
+  /* ── Summary for the filtered set ─────────────────────────────────── */
 
-  // Executive KPI Summary & Category Breakdown Calculation
   const stats = useMemo(() => {
     let incomeMinor = 0n;
     let expenseMinor = 0n;
@@ -276,59 +321,40 @@ export default function TransactionsPage() {
         const absAmt = -amt;
         expenseMinor += absAmt;
         expenseCount++;
-
-        if (tx.categoryId) {
-          const prev = categoryTotals.get(tx.categoryId) || 0n;
-          categoryTotals.set(tx.categoryId, prev + absAmt);
-        }
+        const key = tx.categoryId || "__none";
+        categoryTotals.set(key, (categoryTotals.get(key) || 0n) + absAmt);
       }
     });
 
     const netMinor = incomeMinor - expenseMinor;
-    const incomeMoney = fromMinorUnits(incomeMinor, userCurrency);
-    const expenseMoney = fromMinorUnits(expenseMinor, userCurrency);
-    const netMoney = fromMinorUnits(netMinor, userCurrency);
-
-    const incomeFormatted = format(incomeMoney);
-    const expenseFormatted = format(expenseMoney);
-    const netFormatted = format(netMoney);
-
-    const avgExpenseMoney = expenseCount > 0 ? fromMinorUnits(expenseMinor / BigInt(expenseCount), userCurrency) : null;
-    const avgExpenseFormatted = avgExpenseMoney ? format(avgExpenseMoney) : "—";
-
-    const expNum = Number(toMinorUnits(expenseMoney));
+    const expNum = Number(expenseMinor);
     const categoryBreakdown = Array.from(categoryTotals.entries())
       .map(([catId, totalMinor]) => {
         const cat = categoryMap.get(catId);
-        const money = fromMinorUnits(totalMinor, userCurrency);
         const amtNum = Number(totalMinor);
-        const pct = expNum > 0 ? (amtNum / expNum) * 100 : 0;
         return {
           catId,
-          name: cat?.name ?? "Uncategorized",
-          colour: cat?.colour ?? "#94A3B8",
-          iconKey: cat?.iconKey ?? "IconTag",
-          amountFormatted: format(money),
+          name: cat?.name ?? "Uncategorised",
+          colour: cat?.colour ?? "var(--chart-8)",
+          amountFormatted: money(totalMinor),
           amountNum: amtNum,
-          pct,
+          pct: expNum > 0 ? (amtNum / expNum) * 100 : 0,
         };
       })
       .sort((a, b) => b.amountNum - a.amountNum);
 
     return {
-      netFormatted,
       netMinor,
-      incomeFormatted,
-      expenseFormatted,
+      incomeFormatted: money(incomeMinor),
+      expenseFormatted: money(expenseMinor),
+      netFormatted: money(netMinor < 0n ? -netMinor : netMinor),
       incomeCount,
       expenseCount,
-      totalCount: transactions.length,
-      avgExpenseFormatted,
+      avgExpenseFormatted: expenseCount > 0 ? money(expenseMinor / BigInt(expenseCount)) : "—",
       categoryBreakdown,
     };
-  }, [transactions, userCurrency, categoryMap]);
+  }, [transactions, categoryMap, money]);
 
-  // Active Category Budget Envelope Status Memo
   const activeCategoryBudgetInfo = useMemo(() => {
     if (!filterCategory || filterCategory === "all") return null;
     const cat = categoryMap.get(filterCategory);
@@ -337,89 +363,139 @@ export default function TransactionsPage() {
     const allocatedMinor = budgetAllocationsMap[filterCategory] || 0n;
     const spentMinor = categorySpentMap[filterCategory] || 0n;
     const remainingMinor = allocatedMinor - spentMinor;
-
-    const allocatedFormatted = format(fromMinorUnits(allocatedMinor, userCurrency));
-    const spentFormatted = format(fromMinorUnits(spentMinor, userCurrency));
-    const absRemainingMinor = remainingMinor < 0n ? -remainingMinor : remainingMinor;
-    const remainingFormatted = format(fromMinorUnits(absRemainingMinor, userCurrency));
-
-    const pct = allocatedMinor > 0n ? Number((spentMinor * 100n) / allocatedMinor) : (spentMinor > 0n ? 100 : 0);
-    const isOver = spentMinor > allocatedMinor;
+    const pct = allocatedMinor > 0n ? Number((spentMinor * 100n) / allocatedMinor) : spentMinor > 0n ? 100 : 0;
 
     return {
       cat,
-      allocatedFormatted,
-      spentFormatted,
-      remainingFormatted,
+      allocatedMinor,
+      allocatedFormatted: money(allocatedMinor),
+      spentFormatted: money(spentMinor),
+      remainingFormatted: money(remainingMinor < 0n ? -remainingMinor : remainingMinor),
       pct,
-      isOver,
-      remainingMinor,
+      isOver: spentMinor > allocatedMinor,
     };
-  }, [filterCategory, categoryMap, budgetAllocationsMap, categorySpentMap, userCurrency]);
+  }, [filterCategory, categoryMap, budgetAllocationsMap, categorySpentMap, money]);
 
-  // CSV Export
+  /* ── Day groups ───────────────────────────────────────────────────── */
+
+  const visible = useMemo(() => transactions.slice(0, visibleCount), [transactions, visibleCount]);
+
+  const dayGroups = useMemo(() => {
+    const groups: { date: string; items: any[]; netMinor: bigint }[] = [];
+    let current: (typeof groups)[number] | null = null;
+    for (const tx of visible) {
+      if (!current || current.date !== tx.occurredOn) {
+        current = { date: tx.occurredOn, items: [], netMinor: 0n };
+        groups.push(current);
+      }
+      current.items.push(tx);
+      current.netMinor += BigInt(tx.amountMinor ?? 0);
+    }
+    return groups;
+  }, [visible]);
+
+  /* ── CSV export ───────────────────────────────────────────────────── */
+
   const handleExportCSV = () => {
     if (transactions.length === 0) {
-      toast.show({ title: "Export Warning", message: "No transactions available in current view to export", color: "amber" });
+      toast.show({ title: "Nothing to export", message: "No transactions match the current filters.", color: "amber" });
       return;
     }
 
-    const headers = ["ID", "Date", "Note/Memo", "Kind", "Category", "Account", `Amount (${userCurrency})`];
+    const csvCell = (v: string) => `"${v.replace(/"/g, '""')}"`;
+    const headers = ["ID", "Date", "Note/Memo", "Kind", "Category", "Account", "Amount", "Currency"];
     const rows = transactions.map((tx) => {
-      const cat = categoryMap.get(tx.categoryId)?.name || "Uncategorized";
-      const acc = accountMap.get(tx.accountId)?.name || "Default Account";
-      const isIncome = BigInt(tx.amountMinor) > 0n;
-      const amtNum = Number(toMinorUnits(fromMinorUnits(BigInt(tx.amountMinor), userCurrency))) / 100;
+      const cat = categoryMap.get(tx.categoryId)?.name || "Uncategorised";
+      const acc = accountMap.get(tx.accountId)?.name || "Unknown account";
+      const minor = BigInt(tx.amountMinor);
+      const cur = tx.currency || userCurrency || "GBP";
+      // Plain signed decimal (no symbols / grouping) so spreadsheets parse it. The app stores 2-dp minor units.
+      const amount = (Number(minor) / 100).toFixed(2);
 
       return [
         tx.id,
         tx.occurredOn,
-        `"${(tx.note || "").replace(/"/g, '""')}"`,
-        isIncome ? "Income" : "Expense",
-        `"${cat.replace(/"/g, '""')}"`,
-        `"${acc.replace(/"/g, '""')}"`,
-        amtNum.toFixed(2),
+        csvCell(tx.note || ""),
+        minor > 0n ? "Income" : "Expense",
+        csvCell(cat),
+        csvCell(acc),
+        amount,
+        cur,
       ].join(",");
     });
 
-    const csvContent = "data:text/csv;charset=utf-8," + [headers.join(","), ...rows].join("\n");
-    const encodedUri = encodeURI(csvContent);
+    // Blob URL, not a data: URI — encodeURI leaves "#" alone, which silently truncated the file at the first "#" in a note.
+    const blob = new Blob([[headers.join(","), ...rows].join("\r\n")], { type: "text/csv;charset=utf-8" });
+    const url = URL.createObjectURL(blob);
     const link = document.createElement("a");
-    link.setAttribute("href", encodedUri);
-    link.setAttribute("download", `ledger_transactions_${new Date().toISOString().split("T")[0]}.csv`);
+    link.href = url;
+    link.download = `ledger_transactions_${todayIso()}.csv`;
     document.body.appendChild(link);
     link.click();
     document.body.removeChild(link);
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
 
-    toast.show({ title: "CSV Exported!", message: `Downloaded ${transactions.length} transaction entries to CSV`, color: "teal" });
+    toast.success("CSV exported", `${transactions.length} transaction${transactions.length === 1 ? "" : "s"} downloaded`);
   };
 
   const handleSearchSubmit = (e: React.FormEvent) => {
     e.preventDefault();
-    setPage(1);
-    loadData();
+    const q = search.trim();
+    if (q === appliedSearch) void loadData();
+    else setAppliedSearch(q);
   };
 
-  const openCreateModal = () => {
+  /* ── Create ───────────────────────────────────────────────────────── */
+
+  const openCreateModal = useCallback(() => {
     setAccountId(accounts[0]?.id ?? "");
     setCategoryId("");
     setKind("expense");
-    setAmount(0);
-    setOccurredOn(new Date().toISOString().split("T")[0]!);
+    setAmount("");
+    setOccurredOn(todayIso());
     setNote("");
     setIsRecurring(false);
     setFrequency("monthly");
     setModalOpen(true);
+  }, [accounts]);
+
+  // Keyboard shortcuts: Ctrl/⌘+N opens the full form, "/" focuses search.
+  const openCreateRef = useRef(openCreateModal);
+  openCreateRef.current = openCreateModal;
+  useEffect(() => {
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "n") {
+        e.preventDefault();
+        openCreateRef.current();
+      } else if (e.key === "/" && !e.metaKey && !e.ctrlKey && !e.altKey && !isTyping()) {
+        e.preventDefault();
+        searchRef.current?.focus();
+      }
+    };
+    window.addEventListener("keydown", handleKeyDown);
+    return () => window.removeEventListener("keydown", handleKeyDown);
+  }, []);
+
+  const changeCreateKind = (next: Kind) => {
+    setKind(next);
+    // Repeating is only for bills (they feed Subscriptions as outgoing charges).
+    if (next === "income") setIsRecurring(false);
+    if (categoryId) {
+      const selected = categories.find((c) => c.id === categoryId);
+      if (selected && selected.kind !== next) setCategoryId("");
+    }
   };
 
-  const handleSaveTransaction = async () => {
+  const handleSaveTransaction = async (e?: React.FormEvent) => {
+    e?.preventDefault();
+    if (saving) return;
     if (!accountId) {
-      toast.show({ title: "Validation Error", message: "Please select an account", color: "red" });
+      toast.error("Choose an account");
       return;
     }
     const numAmount = Number(amount);
     if (isNaN(numAmount) || numAmount <= 0) {
-      toast.show({ title: "Validation Error", message: "Amount must be greater than zero", color: "red" });
+      toast.error("Enter an amount above zero");
       return;
     }
 
@@ -427,6 +503,9 @@ export default function TransactionsPage() {
     const finalAmountMinor = kind === "expense" ? -minorUnits : minorUnits;
     const clientId = crypto.randomUUID();
 
+    const txCurrency = accountMap.get(accountId)?.currency || userCurrency || "GBP";
+
+    setSaving(true);
     try {
       await fetchApi("/v1/transactions", {
         method: "POST",
@@ -435,46 +514,56 @@ export default function TransactionsPage() {
           accountId,
           categoryId: categoryId || null,
           amountMinor: finalAmountMinor.toString(),
-          currency: userCurrency || "GBP",
+          currency: txCurrency,
           occurredOn,
           note: note.trim() || undefined,
         }),
       });
 
-      if (isRecurring) {
+      if (isRecurring && kind === "expense") {
+        // This payment is already logged for `occurredOn`, so the next charge is one period later.
         await fetchApi("/v1/subscriptions", {
           method: "POST",
           body: JSON.stringify({
-            name: `${note.trim() || (kind === "income" ? "Recurring Income" : "Recurring Expense")}`,
+            name: note.trim() || categoryMap.get(categoryId)?.name || "Recurring expense",
             amountMinor: minorUnits.toString(),
-            frequency: frequency,
-            billingDay: new Date(occurredOn).getDate() || 1,
+            currency: txCurrency,
+            frequency,
+            billingDay: Number(occurredOn.slice(8, 10)) || 1,
+            nextBillingDate: nextPeriodDate(occurredOn, frequency),
+            categoryId: categoryId || null,
+            accountId,
             autoLog: true,
           }),
         });
       }
 
-      toast.show({
-        title: "Transaction Logged",
-        message: isRecurring ? `Saved as recurring ${kind}!` : "Transaction saved successfully",
-        color: "teal",
-      });
+      toast.success(
+        isRecurring && kind === "expense"
+          ? "Saved and added to Subscriptions"
+          : `${kind === "income" ? "Income" : "Expense"} saved`
+      );
       setModalOpen(false);
-      loadData();
+      void loadData();
     } catch (err: any) {
-      toast.show({ title: "Error", message: err.message, color: "red" });
+      toast.error("Couldn't save", err.message);
+    } finally {
+      setSaving(false);
     }
   };
 
+  /* ── Inline quick add ─────────────────────────────────────────────── */
+
   const handleQuickAdd = async () => {
+    if (quickLoading) return;
     const accId = quickAccountId || accounts[0]?.id;
     if (!accId) {
-      toast.show({ title: "Validation Error", message: "Please select an account", color: "red" });
+      toast.error("Choose an account");
       return;
     }
     const numAmount = Number(quickAmount);
     if (isNaN(numAmount) || numAmount <= 0) {
-      toast.show({ title: "Validation Error", message: "Please enter a valid positive amount", color: "red" });
+      toast.error("Enter an amount above zero");
       return;
     }
 
@@ -491,37 +580,47 @@ export default function TransactionsPage() {
           accountId: accId,
           categoryId: quickCategoryId || null,
           amountMinor: finalAmountMinor.toString(),
-          currency: userCurrency || "GBP",
+          currency: accountMap.get(accId)?.currency || userCurrency || "GBP",
           occurredOn: quickOccurredOn,
           note: quickNote.trim() || undefined,
         }),
       });
 
-      toast.show({ title: "Quick Transaction Added", message: "Logged to ledger", color: "teal" });
+      toast.success("Added", `${quickKind === "income" ? "+" : "−"}${symbol}${numAmount.toFixed(2)}`);
       setQuickNote("");
-      setQuickAmount(0);
-      loadData();
+      setQuickAmount("");
+      void loadData();
     } catch (err: any) {
-      toast.show({ title: "Error", message: err.message, color: "red" });
+      toast.error("Couldn't add", err.message);
     } finally {
       setQuickLoading(false);
     }
   };
 
+  const changeQuickKind = (next: Kind) => {
+    setQuickKind(next);
+    const selected = categories.find((c) => c.id === quickCategoryId);
+    if (selected && selected.kind !== next) setQuickCategoryId("");
+  };
+
+  /* ── Edit / delete ────────────────────────────────────────────────── */
+
   const startEdit = (tx: any) => {
-    setEditingId(tx.id);
+    setEditingTx(tx);
     setEditOccurredOn(tx.occurredOn);
     setEditNote(tx.note || "");
     setEditCategoryId(tx.categoryId || "");
     setEditAccountId(tx.accountId);
-    const absVal = Math.abs(Number(tx.amountMinor) / 100);
-    setEditAmount(absVal);
+    setEditAmount((Math.abs(Number(tx.amountMinor)) / 100).toFixed(2));
   };
 
-  const handleSaveEdit = async (tx: any) => {
+  const handleSaveEdit = async (e?: React.FormEvent) => {
+    e?.preventDefault();
+    const tx = editingTx;
+    if (!tx || editSaving) return;
     const numAmount = Number(editAmount);
     if (isNaN(numAmount) || numAmount <= 0) {
-      toast.show({ title: "Validation Error", message: "Amount must be greater than zero", color: "red" });
+      toast.error("Enter an amount above zero");
       return;
     }
 
@@ -529,6 +628,7 @@ export default function TransactionsPage() {
     const minorUnits = BigInt(Math.round(numAmount * 100));
     const finalAmountMinor = wasIncome ? minorUnits : -minorUnits;
 
+    setEditSaving(true);
     try {
       await fetchApi(`/v1/transactions/${tx.id}`, {
         method: "PATCH",
@@ -541,762 +641,720 @@ export default function TransactionsPage() {
         }),
       });
 
-      toast.show({ title: "Updated", message: "Transaction updated", color: "teal" });
-      setEditingId(null);
-      loadData();
+      toast.success("Transaction updated");
+      setEditingTx(null);
+      void loadData();
     } catch (err: any) {
-      toast.show({ title: "Error", message: err.message, color: "red" });
+      toast.error("Couldn't update", err.message);
+    } finally {
+      setEditSaving(false);
     }
   };
 
   const handleDelete = async (id: string) => {
-    if (!confirm("Are you sure you want to delete this transaction?")) return;
+    if (!confirm("Delete this transaction? This can't be undone.")) return;
 
     try {
       await fetchApi(`/v1/transactions/${id}`, { method: "DELETE" });
-      toast.show({ title: "Deleted", message: "Transaction deleted", color: "gray" });
-      loadData();
+      toast.show({ title: "Transaction deleted", color: "gray" });
+      if (editingTx?.id === id) setEditingTx(null);
+      void loadData();
     } catch (err: any) {
-      toast.show({ title: "Error", message: err.message, color: "red" });
+      toast.error("Couldn't delete", err.message);
     }
   };
 
+  /* ── Derived UI bits ──────────────────────────────────────────────── */
+
+  const changeKindFilter = (next: KindFilter) => {
+    setFilterKind(next);
+    if (next !== "all" && filterCategory !== "all" && categoryMap.get(filterCategory)?.kind !== next) {
+      setFilterCategory("all");
+    }
+  };
+
+  const hasFilters =
+    !!search ||
+    filterAccount !== "all" ||
+    filterCategory !== "all" ||
+    filterKind !== "all" ||
+    datePreset !== "all" ||
+    !!startDate ||
+    !!endDate;
+  const secondaryFilterCount =
+    (filterAccount !== "all" ? 1 : 0) + (filterCategory !== "all" ? 1 : 0) + (datePreset !== "all" ? 1 : 0);
+
+  const rangeHint = (() => {
+    if (datePreset === "all") return null;
+    if (datePreset === "custom") {
+      if (startDate || endDate) return `${shortDate(startDate) || "…"} – ${shortDate(endDate) || "…"}`;
+      return "Pick a start and end date";
+    }
+    if (datePreset === "payday_cycle" && !currentPayPeriod?.startDate) return "No pay cycle set — showing everything";
+    const { start, end } = getPresetDates(datePreset, currentPayPeriod);
+    return start && end ? `${shortDate(start)} – ${shortDate(end)}` : null;
+  })();
+
+  const initialLoading = loading && transactions.length === 0;
+  const remaining = transactions.length - visible.length;
+
   return (
-    <div className="space-y-6">
-      {/* Header Bar */}
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-        <div>
-          <div className="flex items-center gap-2">
-            <h1 className="text-3xl font-extrabold tracking-tight text-slate-900 dark:text-white">Transaction Ledger</h1>
-            <Badge variant="outline" className="hidden sm:inline-flex">Ctrl+N Quick Log</Badge>
-          </div>
-          <p className="text-sm font-medium text-slate-500 dark:text-slate-400 mt-1">
-            Log, filter, inline-edit, and audit income and expense transactions
-          </p>
-        </div>
+    <div className="space-y-6 lg:space-y-8">
+      <PageHeader
+        title="Transactions"
+        description="Search, filter and tidy up everything you've logged."
+        actions={
+          <>
+            <Button variant="outline" onClick={handleExportCSV}>
+              <Download />
+              Export CSV
+            </Button>
+            <Button onClick={openCreateModal} title="Ctrl/⌘ + N">
+              <Plus />
+              Add transaction
+            </Button>
+          </>
+        }
+      />
 
-        <div className="flex items-center gap-2">
-          <Button
-            type="button"
-            variant="outline"
-            onClick={handleExportCSV}
-            className="bg-white dark:bg-slate-900 border-slate-200 dark:border-slate-800 text-slate-700 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-800 shadow-xs cursor-pointer"
-          >
-            <Download className="w-4 h-4 mr-1.5 text-emerald-600 dark:text-emerald-400" />
-            <span>Export CSV</span>
-          </Button>
-
-          <Button type="button" onClick={openCreateModal} className="bg-emerald-600 hover:bg-emerald-500 text-white font-bold cursor-pointer">
-            <Plus className="w-4 h-4 mr-1.5" />
-            <span>Log Transaction</span>
-          </Button>
-        </div>
-      </div>
-
-      {/* Primary Income / Expense Workspace Tabs */}
-      <div className="flex items-center gap-1.5 p-1.5 bg-slate-100 dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl w-full sm:w-auto self-start shadow-xs">
-        <button
-          type="button"
-          onClick={() => {
-            setFilterKind("all");
-            setFilterCategory("all");
-            setPage(1);
-          }}
-          className={`flex-1 sm:flex-initial px-4 py-2 rounded-xl text-xs font-extrabold transition-all flex items-center justify-center gap-2 cursor-pointer ${
-            filterKind === "all"
-              ? "bg-white dark:bg-slate-800 text-teal-800 dark:text-teal-300 shadow-sm border border-slate-200/80 dark:border-slate-700"
-              : "text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white hover:bg-slate-200/50 dark:hover:bg-slate-800/50"
-          }`}
-        >
-          <Receipt className="w-4 h-4 text-teal-600 dark:text-teal-400" />
-          <span>All Transactions</span>
-          <span className="text-[10px] font-black px-1.5 py-0.5 rounded-full bg-slate-200 dark:bg-slate-700 text-slate-700 dark:text-slate-300">
-            {stats.totalCount}
-          </span>
-        </button>
-
-        <button
-          type="button"
-          onClick={() => {
-            setFilterKind("expense");
-            if (filterCategory !== "all" && categoryMap.get(filterCategory)?.kind === "income") {
-              setFilterCategory("all");
-            }
-            setPage(1);
-          }}
-          className={`flex-1 sm:flex-initial px-4 py-2 rounded-xl text-xs font-extrabold transition-all flex items-center justify-center gap-2 cursor-pointer ${
-            filterKind === "expense"
-              ? "bg-rose-500 text-white shadow-md shadow-rose-500/20"
-              : "text-slate-600 dark:text-slate-400 hover:text-rose-600 dark:hover:text-rose-400 hover:bg-rose-50 dark:hover:bg-rose-950/30"
-          }`}
-        >
-          <ArrowUpRight className="w-4 h-4 text-rose-200" />
-          <span>Expenses (−)</span>
-          <span className={`text-[10px] font-black px-1.5 py-0.5 rounded-full ${filterKind === "expense" ? "bg-rose-600 text-white" : "bg-rose-100 dark:bg-rose-950 text-rose-700 dark:text-rose-300"}`}>
-            {stats.expenseCount}
-          </span>
-        </button>
-
-        <button
-          type="button"
-          onClick={() => {
-            setFilterKind("income");
-            if (filterCategory !== "all" && categoryMap.get(filterCategory)?.kind === "expense") {
-              setFilterCategory("all");
-            }
-            setPage(1);
-          }}
-          className={`flex-1 sm:flex-initial px-4 py-2 rounded-xl text-xs font-extrabold transition-all flex items-center justify-center gap-2 cursor-pointer ${
-            filterKind === "income"
-              ? "bg-emerald-600 text-white shadow-md shadow-emerald-600/20"
-              : "text-slate-600 dark:text-slate-400 hover:text-emerald-600 dark:hover:text-emerald-400 hover:bg-emerald-50 dark:hover:bg-emerald-950/30"
-          }`}
-        >
-          <ArrowDownLeft className="w-4 h-4 text-emerald-200" />
-          <span>Income (+)</span>
-          <span className={`text-[10px] font-black px-1.5 py-0.5 rounded-full ${filterKind === "income" ? "bg-emerald-700 text-white" : "bg-emerald-100 dark:bg-emerald-950 text-emerald-700 dark:text-emerald-300"}`}>
-            {stats.incomeCount}
-          </span>
-        </button>
-      </div>
-
-      {/* Executive Overview & Total Amount KPI Cards */}
-      <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-4">
-        {/* Card 1: Total Net Transaction Amount */}
-        <Card className="p-5 bg-white dark:bg-slate-900 border-slate-200 dark:border-slate-800 shadow-sm relative overflow-hidden group">
-          <div className="flex items-center justify-between">
-            <span className="text-xs font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400">Total Net Amount</span>
-            <div className={`px-2 py-1 rounded-lg text-xs font-black flex items-center gap-1 ${stats.netMinor >= 0n ? "bg-emerald-500/10 text-emerald-600 dark:text-emerald-400" : "bg-rose-500/10 text-rose-600 dark:text-rose-400"}`}>
-              {stats.netMinor >= 0n ? <TrendingUp className="w-3.5 h-3.5" /> : <TrendingDown className="w-3.5 h-3.5" />}
-              <span>{stats.netMinor >= 0n ? "Inflow" : "Outflow"}</span>
-            </div>
-          </div>
-          <div className="mt-3">
-            <p className={`text-2xl lg:text-3xl font-black tracking-tight ${stats.netMinor >= 0n ? "text-emerald-600 dark:text-emerald-400" : "text-rose-600 dark:text-rose-400"}`}>
-              {stats.netFormatted}
-            </p>
-            <p className="text-xs font-medium text-slate-500 dark:text-slate-400 mt-1">
-              Net balance across {stats.totalCount} filtered {stats.totalCount === 1 ? "entry" : "entries"}
-            </p>
-          </div>
-        </Card>
-
-        {/* Card 2: Total Income Card */}
-        <Card className="p-5 bg-white dark:bg-slate-900 border-slate-200 dark:border-slate-800 shadow-sm">
-          <div className="flex items-center justify-between">
-            <span className="text-xs font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400">Total Inflow (+)</span>
-            <div className="w-8 h-8 rounded-xl bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 flex items-center justify-center font-black">
-              <ArrowDownLeft className="w-4 h-4" />
-            </div>
-          </div>
-          <div className="mt-3">
-            <p className="text-2xl lg:text-3xl font-black tracking-tight text-slate-900 dark:text-white">
-              +{stats.incomeFormatted}
-            </p>
-            <p className="text-xs font-medium text-slate-500 dark:text-slate-400 mt-1">
-              {stats.incomeCount} income {stats.incomeCount === 1 ? "deposit" : "deposits"} logged
-            </p>
-          </div>
-        </Card>
-
-        {/* Card 3: Total Expenses Card */}
-        <Card className="p-5 bg-white dark:bg-slate-900 border-slate-200 dark:border-slate-800 shadow-sm">
-          <div className="flex items-center justify-between">
-            <span className="text-xs font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400">Total Outflow (−)</span>
-            <div className="w-8 h-8 rounded-xl bg-rose-500/10 text-rose-600 dark:text-rose-400 flex items-center justify-center font-black">
-              <ArrowUpRight className="w-4 h-4" />
-            </div>
-          </div>
-          <div className="mt-3">
-            <p className="text-2xl lg:text-3xl font-black tracking-tight text-slate-900 dark:text-white">
-              -{stats.expenseFormatted}
-            </p>
-            <p className="text-xs font-medium text-slate-500 dark:text-slate-400 mt-1">
-              Avg {stats.avgExpenseFormatted} across {stats.expenseCount} {stats.expenseCount === 1 ? "expense" : "expenses"}
-            </p>
-          </div>
-        </Card>
-
-        {/* Card 4: Spending Allocation Progress Bar */}
-        <Card className="p-5 bg-white dark:bg-slate-900 border-slate-200 dark:border-slate-800 shadow-sm flex flex-col justify-between">
-          <div className="flex items-center justify-between">
-            <span className="text-xs font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400">Spending Breakdown</span>
-            <PieChart className="w-4 h-4 text-emerald-500" />
-          </div>
-
-          <div className="my-2 space-y-2">
-            {/* Visual Stacked Spending Allocation Bar */}
-            <div className="h-3 w-full rounded-full bg-slate-100 dark:bg-slate-800 overflow-hidden flex">
-              {stats.categoryBreakdown.length === 0 ? (
-                <div className="w-full bg-slate-200 dark:bg-slate-700" />
+      {/* ── Filters ─────────────────────────────────────────────────── */}
+      <Card data-tour="tx-filters" className="space-y-3 p-3 sm:p-4">
+        <div className="flex flex-col gap-3 lg:flex-row lg:items-center">
+          <form onSubmit={handleSearchSubmit} className="flex flex-1 items-center gap-2" role="search">
+            <div className="relative flex-1">
+              <Search className="pointer-events-none absolute left-3.5 top-1/2 size-4 -translate-y-1/2 text-fg-3" />
+              <Input
+                ref={searchRef}
+                type="search"
+                placeholder="Search notes"
+                aria-label="Search transactions by note"
+                value={search}
+                onChange={(e) => setSearch(e.target.value)}
+                className="pl-10 pr-10"
+              />
+              {search ? (
+                <button
+                  type="button"
+                  aria-label="Clear search"
+                  onClick={() => setSearch("")}
+                  className="absolute right-2 top-1/2 grid size-7 -translate-y-1/2 place-items-center rounded-lg text-fg-3 hover:bg-surface-2 hover:text-fg"
+                >
+                  <X className="size-4" />
+                </button>
               ) : (
-                stats.categoryBreakdown.map((item) => (
-                  <div
-                    key={item.catId}
-                    style={{ width: `${Math.max(item.pct, 3)}%`, backgroundColor: item.colour }}
-                    title={`${item.name}: ${item.amountFormatted} (${item.pct.toFixed(1)}%)`}
-                    className="h-full transition-all duration-300 first:rounded-l-full last:rounded-r-full"
-                  />
-                ))
+                <kbd className="pointer-events-none absolute right-3 top-1/2 hidden -translate-y-1/2 rounded-md border border-line bg-surface-2 px-1.5 font-mono text-xs text-fg-3 sm:block">
+                  /
+                </kbd>
               )}
             </div>
-
-            {/* Top Categories Badges */}
-            <div className="flex flex-wrap gap-1.5 pt-1">
-              {stats.categoryBreakdown.slice(0, 3).map((item) => (
-                <span
-                  key={item.catId}
-                  className="inline-flex items-center gap-1 text-[11px] font-bold px-2 py-0.5 rounded-md bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300"
-                >
-                  <span className="w-2 h-2 rounded-full" style={{ backgroundColor: item.colour }} />
-                  <span>{item.name}</span>
-                  <span className="text-slate-400">({item.pct.toFixed(0)}%)</span>
+            <Button
+              type="button"
+              variant="outline"
+              size="icon"
+              className="relative md:hidden"
+              aria-label="Show filters"
+              aria-expanded={filtersOpen}
+              onClick={() => setFiltersOpen((v) => !v)}
+            >
+              <SlidersHorizontal />
+              {secondaryFilterCount > 0 && (
+                <span className="absolute -right-1 -top-1 grid size-[18px] place-items-center rounded-full bg-primary text-[11px] font-semibold text-on-primary">
+                  {secondaryFilterCount}
                 </span>
-              ))}
-            </div>
-          </div>
-        </Card>
-      </div>
+              )}
+            </Button>
+          </form>
 
-      {/* Enhanced Multi-Filter Workspace */}
-      <Card className="p-5 bg-white/95 border-slate-200 space-y-4">
-        {/* Top Row: Search + Primary Dropdowns */}
-        <form onSubmit={handleSearchSubmit} className="grid grid-cols-1 sm:grid-cols-12 gap-3 items-center">
-          <div className="relative sm:col-span-4">
-            <Search className="w-4 h-4 absolute left-3.5 top-3 text-slate-400" />
-            <Input
-              placeholder="Search by note, memo, or description..."
-              value={search}
-              onChange={(e) => setSearch(e.target.value)}
-              className="pl-9"
-            />
-          </div>
+          <SegmentedControl
+            value={filterKind}
+            onChange={changeKindFilter}
+            options={KIND_OPTIONS}
+            layoutId="tx-kind"
+            className="w-full justify-between sm:w-auto [&>button]:flex-1 sm:[&>button]:flex-none"
+          />
+        </div>
 
-          <div className="sm:col-span-2">
-            <Select value={filterKind} onValueChange={(val: any) => { setFilterKind(val); setPage(1); }}>
-              <SelectTrigger>
-                <SelectValue placeholder="All Types" />
+        <div className={cn("space-y-3", !filtersOpen && "hidden md:block")}>
+          <div className="grid gap-3 sm:grid-cols-2">
+            <Select value={filterAccount} onValueChange={setFilterAccount}>
+              <SelectTrigger aria-label="Filter by account">
+                <SelectValue placeholder="All accounts" />
               </SelectTrigger>
               <SelectContent>
-                <SelectItem value="all">All Types</SelectItem>
-                <SelectItem value="expense">Expenses (−)</SelectItem>
-                <SelectItem value="income">Income (+)</SelectItem>
-              </SelectContent>
-            </Select>
-          </div>
-
-          <div className="sm:col-span-3">
-            <Select value={filterAccount} onValueChange={(val) => { setFilterAccount(val); setPage(1); }}>
-              <SelectTrigger>
-                <SelectValue placeholder="All Accounts" />
-              </SelectTrigger>
-              <SelectContent>
-                <SelectItem value="all">All Accounts</SelectItem>
+                <SelectItem value="all">All accounts</SelectItem>
                 {accounts.map((a) => (
-                  <SelectItem key={a.id} value={a.id}>{a.name}</SelectItem>
+                  <SelectItem key={a.id} value={a.id}>
+                    {a.name}
+                  </SelectItem>
                 ))}
               </SelectContent>
             </Select>
-          </div>
 
-          <div className="sm:col-span-3">
             <CategorySelect
               categories={categories}
               value={filterCategory === "all" ? undefined : filterCategory}
-              onChange={(val) => {
-                setFilterCategory(val || "all");
-                setPage(1);
-              }}
-              kindFilter={filterKind as any}
-              placeholder="All Categories & Subcategories"
+              onChange={(val) => setFilterCategory(val || "all")}
+              kindFilter={filterKind}
+              clearLabel="All categories"
             />
           </div>
-        </form>
 
-        {/* Selected Category Envelope Health Banner */}
-        {activeCategoryBudgetInfo && (
-          <div className={`p-4 rounded-2xl border flex flex-col sm:flex-row sm:items-center justify-between gap-4 transition-all ${
-            activeCategoryBudgetInfo.isOver
-              ? "bg-rose-500/10 border-rose-500/30 text-rose-800 dark:text-rose-300"
-              : "bg-emerald-500/10 border-emerald-500/30 text-emerald-800 dark:text-emerald-300"
-          }`}>
-            <div className="flex items-center gap-3">
-              <CategoryAvatar iconKey={activeCategoryBudgetInfo.cat.iconKey} colour={activeCategoryBudgetInfo.cat.colour} size={38} radius="md" />
-              <div>
-                <div className="flex items-center gap-2">
-                  <span className="font-extrabold text-sm text-slate-900 dark:text-white">{activeCategoryBudgetInfo.cat.name} Budget Envelope</span>
-                  <Badge variant="outline" className={`text-[10px] font-bold ${activeCategoryBudgetInfo.isOver ? "bg-rose-500/20 text-rose-600 border-rose-500/30" : "bg-emerald-500/20 text-emerald-600 border-emerald-500/30"}`}>
-                    {activeCategoryBudgetInfo.isOver ? "⚠️ OVER BUDGET" : "ON TRACK"}
-                  </Badge>
-                </div>
-                <span className="text-xs font-semibold text-slate-500 dark:text-slate-400 mt-0.5 block">
-                  Spent {activeCategoryBudgetInfo.spentFormatted} of {activeCategoryBudgetInfo.allocatedFormatted} allocated ({activeCategoryBudgetInfo.pct}% envelope usage)
-                </span>
-              </div>
+          <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
+            <div className="flex min-w-0 flex-col gap-1.5 sm:flex-row sm:items-center sm:gap-3">
+              <SegmentedControl
+                value={datePreset}
+                onChange={setDatePreset}
+                options={TIMEFRAMES}
+                layoutId="tx-timeframe"
+                size="sm"
+              />
+              {rangeHint && <span className="num text-xs text-fg-3">{rangeHint}</span>}
             </div>
-
-            <div className="text-right">
-              <span className="text-[10px] uppercase font-bold text-slate-400 block">Remaining Envelope Balance</span>
-              <span className={`text-lg font-black ${activeCategoryBudgetInfo.isOver ? "text-rose-600 dark:text-rose-400" : "text-emerald-600 dark:text-emerald-400"}`}>
-                {activeCategoryBudgetInfo.isOver ? `-${activeCategoryBudgetInfo.remainingFormatted}` : activeCategoryBudgetInfo.remainingFormatted}
-              </span>
-            </div>
-          </div>
-        )}
-
-        {/* Date Filter Pills & Options */}
-        <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3 pt-2 border-t border-slate-100">
-          <div className="flex items-center gap-1.5 wrap flex-wrap">
-            <span className="text-xs font-bold text-slate-400 mr-1 flex items-center gap-1">
-              <Calendar className="w-3.5 h-3.5 text-slate-500" />
-              <span>Timeframe:</span>
-            </span>
-
-            {/* Current Payday Cycle Preset Pill */}
-            <button
-              type="button"
-              onClick={() => { setDatePreset("payday_cycle"); setPage(1); }}
-              className={`px-3 py-1.5 rounded-full text-xs font-bold transition-all flex items-center gap-1.5 cursor-pointer ${
-                datePreset === "payday_cycle"
-                  ? "bg-emerald-600 text-white shadow-sm shadow-emerald-600/30 ring-2 ring-emerald-600/30"
-                  : "bg-emerald-50 text-emerald-800 border border-emerald-200 hover:bg-emerald-100"
-              }`}
-            >
-              <Sparkles className="w-3.5 h-3.5 text-amber-300" />
-              <span>Current Pay Cycle</span>
-              {currentPayPeriod?.startDate && (
-                <span className="text-[10px] opacity-90 font-semibold bg-emerald-700/50 px-1.5 py-0.5 rounded-md">
-                  {currentPayPeriod.startDate} — {currentPayPeriod.endDate}
-                </span>
-              )}
-            </button>
-
-            {[
-              { id: "this_month", label: "This Month" },
-              { id: "last_30_days", label: "Last 30 Days" },
-              { id: "this_quarter", label: "This Quarter" },
-              { id: "this_year", label: "This Year" },
-              { id: "custom", label: "Custom Range" },
-              { id: "all", label: "All Time" },
-            ].map((p) => (
-              <button
-                key={p.id}
-                type="button"
-                onClick={() => { setDatePreset(p.id); setPage(1); }}
-                className={`px-3 py-1.5 rounded-full text-xs font-bold transition-all cursor-pointer ${
-                  datePreset === p.id
-                    ? "bg-emerald-600 dark:bg-emerald-500 text-white shadow-xs"
-                    : "bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300 border border-slate-200 dark:border-slate-700 hover:bg-slate-200 dark:hover:bg-slate-700 hover:text-slate-900 dark:hover:text-white"
-                }`}
-              >
-                {p.label}
-              </button>
-            ))}
+            {hasFilters && (
+              <Button variant="ghost" size="sm" onClick={resetFilters} className="self-start sm:self-auto">
+                <RotateCcw />
+                Clear filters
+              </Button>
+            )}
           </div>
 
-          {(search || filterAccount !== "all" || filterCategory !== "all" || filterKind !== "all" || datePreset !== "all" || startDate || endDate) && (
-            <Button
-              variant="ghost"
-              size="sm"
-              onClick={resetFilters}
-              className="text-xs font-bold text-rose-600 hover:text-rose-700 hover:bg-rose-50 h-8 self-start lg:self-auto"
-            >
-              <RotateCcw className="w-3.5 h-3.5 mr-1" />
-              <span>Reset Filters</span>
-            </Button>
+          {datePreset === "custom" && (
+            <div className="grid grid-cols-2 gap-3 border-t border-line pt-3">
+              <Field label="From" htmlFor="tx-from">
+                <Input id="tx-from" type="date" value={startDate} onChange={(e) => setStartDate(e.target.value)} />
+              </Field>
+              <Field label="To" htmlFor="tx-to">
+                <Input id="tx-to" type="date" value={endDate} onChange={(e) => setEndDate(e.target.value)} />
+              </Field>
+            </div>
           )}
         </div>
+      </Card>
 
-        {/* Custom Date Pickers (visible when Custom Range is selected) */}
-        {datePreset === "custom" && (
-          <motion.div
-            initial={{ opacity: 0, height: 0 }}
-            animate={{ opacity: 1, height: "auto" }}
-            exit={{ opacity: 0, height: 0 }}
-            className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-3 border-t border-slate-100"
-          >
-            <div className="space-y-1">
-              <label className="text-[11px] font-bold text-slate-600">Start Date</label>
-              <Input
-                type="date"
-                value={startDate}
-                onChange={(e) => { setStartDate(e.target.value); setPage(1); }}
-                className="h-9 text-xs"
-              />
+      {/* ── Category envelope (when filtering by one category) ─────── */}
+      {activeCategoryBudgetInfo && (
+        <Card className="p-4 sm:p-5">
+          <div className="flex items-center gap-3">
+            <CategoryAvatar
+              iconKey={activeCategoryBudgetInfo.cat.iconKey}
+              colour={activeCategoryBudgetInfo.cat.colour}
+              size={40}
+            />
+            <div className="min-w-0 flex-1">
+              <div className="flex flex-wrap items-center gap-2">
+                <span className="truncate text-sm font-semibold text-fg">{activeCategoryBudgetInfo.cat.name} budget</span>
+                {activeCategoryBudgetInfo.allocatedMinor > 0n && (
+                  <Badge variant={activeCategoryBudgetInfo.isOver ? "destructive" : "positive"}>
+                    {activeCategoryBudgetInfo.isOver ? "Over budget" : "On track"}
+                  </Badge>
+                )}
+              </div>
+              <p className="mt-0.5 text-[13px] text-fg-2">
+                {activeCategoryBudgetInfo.allocatedMinor > 0n ? (
+                  <>
+                    <span className="num">{activeCategoryBudgetInfo.spentFormatted}</span> of{" "}
+                    <span className="num">{activeCategoryBudgetInfo.allocatedFormatted}</span> spent this pay cycle
+                  </>
+                ) : (
+                  <>
+                    <span className="num">{activeCategoryBudgetInfo.spentFormatted}</span> spent this pay cycle · no budget
+                    set
+                  </>
+                )}
+              </p>
             </div>
-            <div className="space-y-1">
-              <label className="text-[11px] font-bold text-slate-600">End Date</label>
-              <Input
-                type="date"
-                value={endDate}
-                onChange={(e) => { setEndDate(e.target.value); setPage(1); }}
-                className="h-9 text-xs"
-              />
+            {activeCategoryBudgetInfo.allocatedMinor > 0n && (
+              <div className="shrink-0 text-right">
+                <p className="text-xs text-fg-3">{activeCategoryBudgetInfo.isOver ? "Over by" : "Left"}</p>
+                <p
+                  className={cn(
+                    "num text-base font-semibold",
+                    activeCategoryBudgetInfo.isOver ? "text-negative" : "text-fg"
+                  )}
+                >
+                  {activeCategoryBudgetInfo.remainingFormatted}
+                </p>
+              </div>
+            )}
+          </div>
+          {activeCategoryBudgetInfo.allocatedMinor > 0n && (
+            <ProgressBar value={activeCategoryBudgetInfo.pct} className="mt-3" />
+          )}
+        </Card>
+      )}
+
+      {/* ── Summary ─────────────────────────────────────────────────── */}
+      <div className="space-y-3">
+        {/* Smaller figures on phones so 5-figure totals aren't truncated in the half-width cards. */}
+        <div className="grid grid-cols-2 gap-3 max-sm:[&_.num.truncate]:text-lg sm:grid-cols-3 sm:gap-4">
+          <StatCard
+            label="Income"
+            icon={ArrowDownLeft}
+            tone="positive"
+            loading={initialLoading}
+            value={`+${stats.incomeFormatted}`}
+            hint={`${stats.incomeCount} payment${stats.incomeCount === 1 ? "" : "s"}`}
+          />
+          <StatCard
+            label="Spending"
+            icon={ArrowUpRight}
+            tone="neutral"
+            loading={initialLoading}
+            value={stats.expenseFormatted}
+            hint={`${stats.expenseCount} expense${stats.expenseCount === 1 ? "" : "s"} · avg ${stats.avgExpenseFormatted}`}
+          />
+          <StatCard
+            label="Net"
+            icon={stats.netMinor < 0n ? Wallet : TrendingUp}
+            tone={stats.netMinor < 0n ? "negative" : "positive"}
+            colorValue
+            loading={initialLoading}
+            value={`${stats.netMinor > 0n ? "+" : stats.netMinor < 0n ? "−" : ""}${stats.netFormatted}`}
+            hint={`${transactions.length} transaction${transactions.length === 1 ? "" : "s"} in view`}
+            className="col-span-2 sm:col-span-1"
+          />
+        </div>
+
+        {stats.categoryBreakdown.length > 0 && (
+          <div className="rounded-card border border-line bg-surface px-4 py-3 shadow-card">
+            <div className="flex h-2 gap-0.5 overflow-hidden rounded-full bg-surface-2" aria-hidden>
+              {stats.categoryBreakdown.map((item) => (
+                <div
+                  key={item.catId}
+                  style={{ width: `${Math.max(item.pct, 1.5)}%`, backgroundColor: item.colour }}
+                  title={`${item.name}: ${item.amountFormatted} (${item.pct.toFixed(1)}%)`}
+                  className="h-full"
+                />
+              ))}
             </div>
-          </motion.div>
+            <div className="mt-2.5 flex flex-wrap gap-x-4 gap-y-1.5">
+              {stats.categoryBreakdown.slice(0, 4).map((item) => (
+                <button
+                  key={item.catId}
+                  type="button"
+                  disabled={item.catId === "__none"}
+                  onClick={() => setFilterCategory(item.catId)}
+                  className="inline-flex items-center gap-1.5 text-xs text-fg-2 transition-colors enabled:hover:text-fg"
+                  title={item.catId === "__none" ? undefined : `Show only ${item.name}`}
+                >
+                  <span className="size-2 rounded-full" style={{ backgroundColor: item.colour }} />
+                  {item.name}
+                  <span className="num text-fg-3">{Math.round(item.pct)}%</span>
+                </button>
+              ))}
+            </div>
+          </div>
+        )}
+      </div>
+
+      {/* ── Inline quick add (desktop) ──────────────────────────────── */}
+      <Card className="hidden p-4 md:block">
+        <form
+          onSubmit={(e) => {
+            e.preventDefault();
+            void handleQuickAdd();
+          }}
+          className="space-y-3"
+        >
+          <div className="flex items-center justify-between gap-3">
+            <div>
+              <h2 className="text-[15px] font-semibold tracking-tight text-fg">Quick add</h2>
+              <p className="text-[13px] text-fg-2">Press Enter to save.</p>
+            </div>
+            <SegmentedControl
+              value={quickKind}
+              onChange={changeQuickKind}
+              layoutId="tx-quick-kind"
+              size="sm"
+              options={[
+                { value: "expense", label: "Expense" },
+                { value: "income", label: "Income" },
+              ]}
+            />
+          </div>
+          <div className="grid grid-cols-2 items-center gap-2 lg:grid-cols-[8.5rem_minmax(0,1fr)_minmax(0,13rem)_minmax(0,10rem)_8rem_auto]">
+            <Input
+              type="date"
+              aria-label="Date"
+              value={quickOccurredOn}
+              onChange={(e) => setQuickOccurredOn(e.target.value)}
+            />
+            <Input placeholder="Note" aria-label="Note" value={quickNote} onChange={(e) => setQuickNote(e.target.value)} />
+            <CategorySelect
+              categories={categories}
+              value={quickCategoryId}
+              onChange={setQuickCategoryId}
+              kindFilter={quickKind}
+              placeholder="Category"
+            />
+            <Select value={quickAccountId || accounts[0]?.id || ""} onValueChange={(v) => v && setQuickAccountId(v)}>
+              <SelectTrigger aria-label="Account">
+                <SelectValue placeholder="Account" />
+              </SelectTrigger>
+              <SelectContent>
+                {accounts.map((a) => (
+                  <SelectItem key={a.id} value={a.id}>
+                    {a.name}
+                  </SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
+            <AmountInput
+              value={quickAmount}
+              onChange={setQuickAmount}
+              aria-label="Amount"
+              toneClassName={quickKind === "income" ? "text-positive" : undefined}
+            />
+            <Button type="submit" disabled={quickLoading}>
+              <Plus />
+              {quickLoading ? "Adding…" : "Add"}
+            </Button>
+          </div>
+        </form>
+      </Card>
+
+      {/* ── Ledger ──────────────────────────────────────────────────── */}
+      <Card data-tour="tx-list" className="overflow-hidden p-0 sm:p-0">
+        {initialLoading ? (
+          <div className="divide-y divide-line">
+            {Array.from({ length: 3 }).map((_, g) => (
+              <div key={g}>
+                <div className="flex items-center justify-between bg-surface-2/50 px-4 py-2.5">
+                  <Skeleton className="h-3.5 w-24" />
+                  <Skeleton className="h-3.5 w-16" />
+                </div>
+                {Array.from({ length: 3 }).map((__, i) => (
+                  <div key={i} className="flex items-center gap-3 px-4 py-3">
+                    <Skeleton className="size-9 rounded-xl" />
+                    <div className="flex-1 space-y-1.5">
+                      <Skeleton className="h-3.5 w-2/5" />
+                      <Skeleton className="h-3 w-1/4" />
+                    </div>
+                    <Skeleton className="h-4 w-16" />
+                  </div>
+                ))}
+              </div>
+            ))}
+          </div>
+        ) : transactions.length === 0 ? (
+          <EmptyState
+            icon={Receipt}
+            title={hasFilters ? "No matching transactions" : "No transactions yet"}
+            description={
+              hasFilters
+                ? "Try a different search or clear the filters."
+                : "Log your first income or expense to start building your ledger."
+            }
+            action={
+              hasFilters ? (
+                <Button variant="outline" onClick={resetFilters}>
+                  <RotateCcw />
+                  Clear filters
+                </Button>
+              ) : (
+                <Button onClick={openCreateModal}>
+                  <Plus />
+                  Add transaction
+                </Button>
+              )
+            }
+          />
+        ) : (
+          <div className={cn("stagger transition-opacity", loading && "opacity-60")}>
+            {dayGroups.map((group) => (
+              <section key={group.date} aria-label={dayLabel(group.date)}>
+                <div className="flex items-center justify-between gap-3 border-b border-line bg-surface-2/50 px-4 py-2">
+                  <h3 className="text-[13px] font-medium text-fg-2">{dayLabel(group.date)}</h3>
+                  <span
+                    className={cn("num text-xs font-medium", group.netMinor > 0n ? "text-positive" : "text-fg-3")}
+                  >
+                    {group.netMinor > 0n ? "+" : group.netMinor < 0n ? "−" : ""}
+                    {money(group.netMinor < 0n ? -group.netMinor : group.netMinor)}
+                  </span>
+                </div>
+                <ul className="divide-y divide-line border-b border-line">
+                  {group.items.map((tx) => {
+                    const cat = tx.categoryId ? categoryMap.get(tx.categoryId) : null;
+                    const parent = cat?.parentId ? categoryMap.get(cat.parentId) : null;
+                    const acc = accountMap.get(tx.accountId);
+                    const amt = BigInt(tx.amountMinor);
+                    const isIncome = amt > 0n;
+                    const abs = money(isIncome ? amt : -amt, tx.currency);
+                    const catLabel = cat ? (parent ? `${parent.name} › ${cat.name}` : cat.name) : "Uncategorised";
+
+                    return (
+                      <li key={tx.id} className="group relative flex items-center">
+                        <button
+                          type="button"
+                          onClick={() => startEdit(tx)}
+                          className="flex min-w-0 flex-1 items-center gap-3 px-4 py-3 text-left transition-colors hover:bg-surface-2/60 focus-visible:bg-surface-2/60 focus-visible:outline-none md:pr-14"
+                          aria-label={`Edit ${tx.note || cat?.name || "transaction"}, ${isIncome ? "+" : "−"}${abs}`}
+                        >
+                          {cat ? (
+                            <CategoryAvatar iconKey={cat.iconKey} colour={cat.colour} size={36} />
+                          ) : (
+                            <span
+                              className={cn(
+                                "grid size-9 shrink-0 place-items-center rounded-[11px]",
+                                isIncome ? "bg-positive-subtle text-positive" : "bg-surface-2 text-fg-2"
+                              )}
+                            >
+                              {isIncome ? <ArrowDownLeft className="size-4" /> : <ArrowUpRight className="size-4" />}
+                            </span>
+                          )}
+                          <span className="min-w-0 flex-1">
+                            <span className="block truncate text-sm font-medium text-fg">
+                              {tx.note || cat?.name || (isIncome ? "Income" : "Expense")}
+                            </span>
+                            <span className="block truncate text-xs text-fg-3">
+                              {catLabel}
+                              {acc?.name ? ` · ${acc.name}` : ""}
+                            </span>
+                          </span>
+                          <span
+                            className={cn(
+                              "num shrink-0 text-sm font-medium",
+                              isIncome ? "text-positive" : "text-fg"
+                            )}
+                          >
+                            {isIncome ? "+" : "−"}
+                            {abs}
+                          </span>
+                        </button>
+                        <Button
+                          type="button"
+                          variant="ghost"
+                          size="icon-sm"
+                          aria-label="Delete transaction"
+                          onClick={() => void handleDelete(tx.id)}
+                          className="absolute right-3 hidden text-fg-3 opacity-0 transition-opacity hover:text-negative focus-visible:opacity-100 group-hover:opacity-100 md:inline-flex"
+                        >
+                          <Trash2 />
+                        </Button>
+                      </li>
+                    );
+                  })}
+                </ul>
+              </section>
+            ))}
+
+            <div className="flex flex-col items-center gap-2 px-4 py-4 text-center">
+              <p className="text-xs text-fg-3">
+                Showing <span className="num">{visible.length}</span> of <span className="num">{transactions.length}</span>
+                {serverTotal > FETCH_LIMIT && " (latest 5,000 — narrow the dates to see older ones)"}
+              </p>
+              {remaining > 0 && (
+                <Button variant="outline" size="sm" onClick={() => setVisibleCount((n) => n + PAGE_SIZE * 2)}>
+                  Show more
+                </Button>
+              )}
+            </div>
+          </div>
         )}
       </Card>
 
-      {/* Ledger Table Card with Inline Quick Add Header */}
-      <Card className="overflow-hidden border-slate-200">
-        {/* Inline Quick Add Bar */}
-        <div className="p-4 bg-emerald-50/70 border-b border-emerald-100 space-y-3">
-          <div className="flex items-center justify-between">
-            <div className="flex items-center gap-2">
-              <div className="p-1 rounded-md bg-emerald-600 text-white">
-                <Zap className="w-3.5 h-3.5" />
-              </div>
-              <span className="text-xs font-extrabold text-emerald-900 uppercase tracking-wider">
-                INLINE QUICK ADD ENTRY
-              </span>
-            </div>
-
-            <div className="flex items-center p-0.5 bg-emerald-100 rounded-full text-xs font-bold">
-              <button
-                type="button"
-                onClick={() => setQuickKind("expense")}
-                className={`px-3 py-1 rounded-full transition-all cursor-pointer ${
-                  quickKind === "expense" ? "bg-rose-600 text-white shadow-xs" : "text-emerald-800"
-                }`}
-              >
-                Expense (−)
-              </button>
-              <button
-                type="button"
-                onClick={() => setQuickKind("income")}
-                className={`px-3 py-1 rounded-full transition-all cursor-pointer ${
-                  quickKind === "income" ? "bg-emerald-600 text-white shadow-xs" : "text-emerald-800"
-                }`}
-              >
-                Income (+)
-              </button>
-            </div>
-          </div>
-
-          <div className="grid grid-cols-1 sm:grid-cols-12 gap-2.5 items-center">
-            <div className="sm:col-span-2">
-              <Input
-                type="date"
-                value={quickOccurredOn}
-                onChange={(e) => setQuickOccurredOn(e.target.value)}
-                className="h-9 text-xs"
-              />
-            </div>
-            <div className="sm:col-span-3">
-              <Input
-                placeholder="Note / Description..."
-                value={quickNote}
-                onChange={(e) => setQuickNote(e.target.value)}
-                onKeyDown={(e) => e.key === "Enter" && handleQuickAdd()}
-                className="h-9 text-xs"
-              />
-            </div>
-            <div className="sm:col-span-3">
-              <CategorySelect
-                categories={categories}
-                value={quickCategoryId}
-                onChange={setQuickCategoryId}
-                kindFilter={quickKind}
-                placeholder={`Select ${quickKind === "expense" ? "Expense" : "Income"} Category`}
-              />
-            </div>
-            <div className="sm:col-span-2">
-              <Select value={quickAccountId || accounts[0]?.id || ""} onValueChange={setQuickAccountId}>
-                <SelectTrigger className="h-9 text-xs">
-                  <SelectValue placeholder="Account" />
-                </SelectTrigger>
-                <SelectContent>
-                  {accounts.map((a) => (
-                    <SelectItem key={a.id} value={a.id}>{a.name}</SelectItem>
-                  ))}
-                </SelectContent>
-              </Select>
-            </div>
-            <div className="sm:col-span-2 flex items-center gap-2">
-              <AmountInput
-                size="xs"
-                value={quickAmount}
-                onChange={setQuickAmount}
-                onKeyDown={(e) => e.key === "Enter" && handleQuickAdd()}
-              />
-              <Button size="sm" className="h-8 px-3 shrink-0" onClick={handleQuickAdd} disabled={quickLoading}>
-                <Plus className="w-3.5 h-3.5" />
-              </Button>
-            </div>
-          </div>
-        </div>
-
-        {/* Ledger Table */}
-        <Table>
-          <TableHeader>
-            <TableRow>
-              <TableHead>Date</TableHead>
-              <TableHead>Note / Description</TableHead>
-              <TableHead>Category Avatar</TableHead>
-              <TableHead>Account Envelope</TableHead>
-              <TableHead className="text-right">Amount</TableHead>
-              <TableHead className="text-right w-20">Actions</TableHead>
-            </TableRow>
-          </TableHeader>
-
-          <TableBody>
-            {loading ? (
-              <TableRow>
-                <TableCell colSpan={6} className="text-center py-8 text-slate-400">Loading ledger...</TableCell>
-              </TableRow>
-            ) : transactions.length === 0 ? (
-              <TableRow>
-                <TableCell colSpan={6} className="text-center py-12">
-                  <div className="flex flex-col items-center gap-2 text-slate-400">
-                    <Receipt className="w-8 h-8" />
-                    <p className="font-bold text-slate-700">No transactions found.</p>
-                    <p className="text-xs">Adjust filters or add an entry above.</p>
-                  </div>
-                </TableCell>
-              </TableRow>
-            ) : (
-              transactions.map((tx) => {
-                const isEditing = editingId === tx.id;
-                const cat = tx.categoryId ? categoryMap.get(tx.categoryId) : null;
-                const acc = accountMap.get(tx.accountId);
-                const isIncome = BigInt(tx.amountMinor) > 0n;
-                const formatted = format(fromMinorUnits(BigInt(tx.amountMinor), tx.currency || userCurrency || "GBP"));
-                const targetKind = isIncome ? "income" : "expense";
-                const rowCatOptions = getCategoryOptions(targetKind);
-
-                if (isEditing) {
-                  return (
-                    <TableRow key={tx.id} className="bg-emerald-50/50">
-                      <TableCell>
-                        <Input
-                          type="date"
-                          className="h-8 text-xs"
-                          value={editOccurredOn}
-                          onChange={(e) => setEditOccurredOn(e.target.value)}
-                        />
-                      </TableCell>
-                      <TableCell>
-                        <Input
-                          className="h-8 text-xs"
-                          value={editNote}
-                          onChange={(e) => setEditNote(e.target.value)}
-                        />
-                      </TableCell>
-                      <TableCell>
-                        <Select value={editCategoryId} onValueChange={setEditCategoryId}>
-                          <SelectTrigger className="h-8 text-xs">
-                            <SelectValue placeholder="Category" />
-                          </SelectTrigger>
-                          <SelectContent>
-                            {rowCatOptions.map((o) => (
-                              <SelectItem key={o.value} value={o.value}>
-                                {o.label}
-                              </SelectItem>
-                            ))}
-                          </SelectContent>
-                        </Select>
-                      </TableCell>
-                      <TableCell>
-                        <Select value={editAccountId} onValueChange={setEditAccountId}>
-                          <SelectTrigger className="h-8 text-xs">
-                            <SelectValue placeholder="Account" />
-                          </SelectTrigger>
-                          <SelectContent>
-                            {accounts.map((a) => (
-                              <SelectItem key={a.id} value={a.id}>{a.name}</SelectItem>
-                            ))}
-                          </SelectContent>
-                        </Select>
-                      </TableCell>
-                      <TableCell className="text-right">
-                        <AmountInput size="xs" value={editAmount} onChange={setEditAmount} />
-                      </TableCell>
-                      <TableCell className="text-right">
-                        <div className="flex items-center justify-end gap-1">
-                          <Button size="icon" variant="ghost" className="h-7 w-7 text-emerald-600 hover:bg-emerald-100" onClick={() => handleSaveEdit(tx)}>
-                            <Check className="w-4 h-4" />
-                          </Button>
-                          <Button size="icon" variant="ghost" className="h-7 w-7 text-slate-400 hover:bg-slate-200" onClick={() => setEditingId(null)}>
-                            <X className="w-4 h-4" />
-                          </Button>
-                        </div>
-                      </TableCell>
-                    </TableRow>
-                  );
-                }
-
-                return (
-                  <TableRow key={tx.id}>
-                    <TableCell className="whitespace-nowrap font-bold text-slate-700 text-xs">
-                      {tx.occurredOn}
-                    </TableCell>
-                    <TableCell className="font-bold text-slate-900">
-                      {tx.note || "Unnoted Transaction"}
-                    </TableCell>
-                    <TableCell>
-                      {cat ? (
-                        <div className="flex items-center gap-2.5">
-                          <CategoryAvatar iconKey={cat.iconKey} colour={cat.colour} size={30} radius="md" />
-                          <div>
-                            <p className="text-xs font-bold text-slate-900">{cat.name}</p>
-                            {cat.parentId && (
-                              <p className="text-[10px] font-medium text-slate-400 flex items-center gap-0.5">
-                                <CornerDownRight className="w-2.5 h-2.5" /> Subcategory
-                              </p>
-                            )}
-                          </div>
-                        </div>
-                      ) : (
-                        <Badge variant="outline">Uncategorized</Badge>
-                      )}
-                    </TableCell>
-                    <TableCell>
-                      <Badge variant="secondary">{acc?.name || "Account"}</Badge>
-                    </TableCell>
-                    <TableCell className="text-right font-extrabold whitespace-nowrap">
-                      <div className="flex items-center justify-end gap-1.5">
-                        <div className={`p-1 rounded-md ${isIncome ? "bg-emerald-100 text-emerald-700" : "bg-rose-100 text-rose-700"}`}>
-                          {isIncome ? <ArrowDownLeft className="w-3 h-3" /> : <ArrowUpRight className="w-3 h-3" />}
-                        </div>
-                        <span className={isIncome ? "text-emerald-600" : "text-slate-900"}>
-                          {isIncome ? `+${formatted}` : formatted}
-                        </span>
-                      </div>
-                    </TableCell>
-                    <TableCell className="text-right">
-                      <div className="flex items-center justify-end gap-1">
-                        <Button size="icon" variant="ghost" className="h-7 w-7 text-slate-500 hover:bg-slate-100" onClick={() => startEdit(tx)}>
-                          <Pencil className="w-3.5 h-3.5" />
-                        </Button>
-                        <Button size="icon" variant="ghost" className="h-7 w-7 text-rose-500 hover:bg-rose-50" onClick={() => handleDelete(tx.id)}>
-                          <Trash2 className="w-3.5 h-3.5" />
-                        </Button>
-                      </div>
-                    </TableCell>
-                  </TableRow>
-                );
-              })
-            )}
-          </TableBody>
-        </Table>
-      </Card>
-
-      {/* Modal Dialog */}
+      {/* ── Create dialog ───────────────────────────────────────────── */}
       <Dialog open={modalOpen} onOpenChange={setModalOpen}>
         <DialogContent className="sm:max-w-md">
           <DialogHeader>
-            <DialogTitle>Log New Transaction</DialogTitle>
-            <DialogDescription>Add a single transaction or configure it as recurring</DialogDescription>
+            <DialogTitle>Add transaction</DialogTitle>
+            <DialogDescription>Log a one-off payment, or make it repeat.</DialogDescription>
           </DialogHeader>
 
-          <div className="space-y-4 pt-2">
-            <div className="grid grid-cols-2 gap-2">
-              <Button
-                type="button"
-                variant={kind === "expense" ? "destructive" : "outline"}
-                onClick={() => {
-                  setKind("expense");
-                  if (categoryId) {
-                    const selected = categories.find((c) => c.id === categoryId);
-                    if (selected && selected.kind !== "expense") setCategoryId("");
-                  }
-                }}
-              >
-                Expense (−)
-              </Button>
-              <Button
-                type="button"
-                variant={kind === "income" ? "default" : "outline"}
-                onClick={() => {
-                  setKind("income");
-                  if (categoryId) {
-                    const selected = categories.find((c) => c.id === categoryId);
-                    if (selected && selected.kind !== "income") setCategoryId("");
-                  }
-                }}
-              >
-                Income (+)
-              </Button>
+          <form onSubmit={handleSaveTransaction} className="min-w-0 space-y-4">
+            <div className="flex justify-center">
+              <SegmentedControl
+                value={kind}
+                onChange={changeCreateKind}
+                layoutId="tx-create-kind"
+                options={[
+                  { value: "expense", label: "Expense", icon: ArrowUpRight },
+                  { value: "income", label: "Income", icon: ArrowDownLeft },
+                ]}
+              />
             </div>
 
             <AmountInput
-              label={`Amount (${symbol})`}
+              size="xl"
               value={amount}
               onChange={setAmount}
+              autoFocus
               quickPills
-              required
+              aria-label={`${kind === "expense" ? "Expense" : "Income"} amount`}
+              toneClassName={kind === "income" ? "text-positive" : undefined}
             />
 
-            <div className="space-y-1.5">
-              <label className="text-xs font-bold text-slate-700">Account Envelope *</label>
-              <Select value={accountId} onValueChange={setAccountId}>
-                <SelectTrigger>
-                  <SelectValue placeholder="Select Account" />
-                </SelectTrigger>
-                <SelectContent>
-                  {accounts.map((a) => (
-                    <SelectItem key={a.id} value={a.id}>{a.name}</SelectItem>
-                  ))}
-                </SelectContent>
-              </Select>
-            </div>
-
-            <div className="space-y-1.5">
-              <label className="text-xs font-bold text-slate-700">Category & Subcategory ({kind})</label>
+            <Field label="Category" htmlFor="tx-create-category">
               <CategorySelect
+                id="tx-create-category"
                 categories={categories}
                 value={categoryId}
                 onChange={setCategoryId}
                 kindFilter={kind}
-                placeholder={`Select ${kind === "expense" ? "Expense" : "Income"} Category...`}
+                placeholder={`Choose ${kind === "expense" ? "an expense" : "an income"} category`}
               />
+            </Field>
+
+            <div className="grid grid-cols-2 gap-3">
+              <Field label="Account" htmlFor="tx-create-account">
+                <Select value={accountId} onValueChange={(v) => v && setAccountId(v)}>
+                  <SelectTrigger id="tx-create-account">
+                    <SelectValue placeholder="Choose account" />
+                  </SelectTrigger>
+                  <SelectContent>
+                    {accounts.map((a) => (
+                      <SelectItem key={a.id} value={a.id}>
+                        {a.name}
+                      </SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+              </Field>
+              <Field label="Date" htmlFor="tx-create-date">
+                <Input
+                  id="tx-create-date"
+                  type="date"
+                  required
+                  value={occurredOn}
+                  onChange={(e) => setOccurredOn(e.target.value)}
+                />
+              </Field>
             </div>
 
-            <div className="space-y-1.5">
-              <label className="text-xs font-bold text-slate-700">Date *</label>
+            <Field label="Note" htmlFor="tx-create-note">
               <Input
-                type="date"
-                value={occurredOn}
-                onChange={(e) => setOccurredOn(e.target.value)}
-              />
-            </div>
-
-            <div className="space-y-1.5">
-              <label className="text-xs font-bold text-slate-700">Note / Description</label>
-              <Input
-                placeholder="e.g. Organic Produce, Monthly Rent"
+                id="tx-create-note"
+                placeholder={kind === "expense" ? "e.g. Groceries, Rent" : "e.g. Salary"}
                 value={note}
                 onChange={(e) => setNote(e.target.value)}
               />
-            </div>
+            </Field>
 
-            <div className="p-3 rounded-xl bg-slate-50 border border-slate-200 space-y-2">
-              <div className="flex items-center justify-between">
-                <span className="text-xs font-bold text-slate-800">
-                  Set as Recurring {kind === "income" ? "Income" : "Expense"}?
+            {kind === "expense" && (
+            <div className="space-y-3 rounded-xl border border-line bg-surface-2/50 p-3">
+              <label className="flex items-center justify-between gap-3">
+                <span>
+                  <span className="block text-sm font-medium text-fg">Repeat this expense</span>
+                  <span className="block text-xs text-fg-3">Also adds it to your recurring bills.</span>
                 </span>
-                <Switch checked={isRecurring} onCheckedChange={setIsRecurring} />
-              </div>
-
+                <Switch checked={isRecurring} onCheckedChange={setIsRecurring} aria-label="Repeat this transaction" />
+              </label>
               {isRecurring && (
-                <Select value={frequency} onValueChange={setFrequency}>
-                  <SelectTrigger className="h-8 text-xs">
+                <Select value={frequency} onValueChange={(v) => v && setFrequency(v)}>
+                  <SelectTrigger aria-label="How often">
                     <SelectValue />
                   </SelectTrigger>
                   <SelectContent>
-                    <SelectItem value="monthly">Monthly (Every month)</SelectItem>
-                    <SelectItem value="weekly">Weekly (Every week)</SelectItem>
-                    <SelectItem value="yearly">Yearly (Annual)</SelectItem>
+                    <SelectItem value="weekly">Every week</SelectItem>
+                    <SelectItem value="monthly">Every month</SelectItem>
+                    <SelectItem value="yearly">Every year</SelectItem>
                   </SelectContent>
                 </Select>
               )}
             </div>
+            )}
 
-            <div className="flex justify-end gap-2 pt-2">
-              <Button variant="ghost" onClick={() => setModalOpen(false)}>Cancel</Button>
-              <Button onClick={handleSaveTransaction}>Save Transaction</Button>
-            </div>
-          </div>
+            <DialogFooter>
+              <Button type="button" variant="outline" onClick={() => setModalOpen(false)}>
+                Cancel
+              </Button>
+              <Button type="submit" disabled={saving}>
+                {saving ? "Saving…" : "Save"}
+              </Button>
+            </DialogFooter>
+          </form>
+        </DialogContent>
+      </Dialog>
+
+      {/* ── Edit dialog ─────────────────────────────────────────────── */}
+      <Dialog open={!!editingTx} onOpenChange={(o) => !o && setEditingTx(null)}>
+        <DialogContent className="sm:max-w-md">
+          {editingTx &&
+            (() => {
+              const editIsIncome = BigInt(editingTx.amountMinor) > 0n;
+              return (
+                <>
+                  <DialogHeader>
+                    <DialogTitle>Edit {editIsIncome ? "income" : "expense"}</DialogTitle>
+                    <DialogDescription>
+                      {(() => {
+                        const label = dayLabel(editingTx.occurredOn);
+                        return label === "Today" || label === "Yesterday" ? `Logged ${label.toLowerCase()}.` : `Logged on ${label}.`;
+                      })()}
+                    </DialogDescription>
+                  </DialogHeader>
+
+                  <form onSubmit={handleSaveEdit} className="min-w-0 space-y-4">
+                    <AmountInput
+                      size="xl"
+                      value={editAmount}
+                      onChange={setEditAmount}
+                      aria-label="Amount"
+                      toneClassName={editIsIncome ? "text-positive" : undefined}
+                    />
+
+                    <Field label="Category" htmlFor="tx-edit-category">
+                      <CategorySelect
+                        id="tx-edit-category"
+                        categories={categories}
+                        value={editCategoryId}
+                        onChange={setEditCategoryId}
+                        kindFilter={editIsIncome ? "income" : "expense"}
+                        placeholder="Uncategorised"
+                      />
+                    </Field>
+
+                    <div className="grid grid-cols-2 gap-3">
+                      <Field label="Account" htmlFor="tx-edit-account">
+                        <Select value={editAccountId} onValueChange={(v) => v && setEditAccountId(v)}>
+                          <SelectTrigger id="tx-edit-account">
+                            <SelectValue placeholder="Account" />
+                          </SelectTrigger>
+                          <SelectContent>
+                            {accounts.map((a) => (
+                              <SelectItem key={a.id} value={a.id}>
+                                {a.name}
+                              </SelectItem>
+                            ))}
+                          </SelectContent>
+                        </Select>
+                      </Field>
+                      <Field label="Date" htmlFor="tx-edit-date">
+                        <Input
+                          id="tx-edit-date"
+                          type="date"
+                          required
+                          value={editOccurredOn}
+                          onChange={(e) => setEditOccurredOn(e.target.value)}
+                        />
+                      </Field>
+                    </div>
+
+                    <Field label="Note" htmlFor="tx-edit-note">
+                      <Input id="tx-edit-note" value={editNote} onChange={(e) => setEditNote(e.target.value)} />
+                    </Field>
+
+                    <DialogFooter>
+                      <Button
+                        type="button"
+                        variant="ghost"
+                        onClick={() => void handleDelete(editingTx.id)}
+                        className="text-negative hover:bg-negative-subtle hover:text-negative sm:mr-auto"
+                      >
+                        <Trash2 />
+                        Delete
+                      </Button>
+                      <Button type="button" variant="outline" onClick={() => setEditingTx(null)}>
+                        Cancel
+                      </Button>
+                      <Button type="submit" disabled={editSaving}>
+                        {editSaving ? "Saving…" : "Save changes"}
+                      </Button>
+                    </DialogFooter>
+                  </form>
+                </>
+              );
+            })()}
         </DialogContent>
       </Dialog>
     </div>

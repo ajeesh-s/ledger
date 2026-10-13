@@ -90,6 +90,8 @@ export const users = pgTable(
     // NULL until user completes onboarding step 2.
     baselineIncomeMinor: bigint("baseline_income_minor", { mode: "bigint" }),
     isSuspended: boolean("is_suspended").notNull().default(false),
+    // When the user finished or dismissed the product tour. NULL = offer it on next sign-in.
+    tourCompletedAt: timestamp("tour_completed_at", { withTimezone: true }),
     createdAt: timestamp("created_at", { withTimezone: true })
       .notNull()
       .defaultNow(),

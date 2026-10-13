@@ -1,17 +1,40 @@
-import { db, users, accounts as authAccounts, ledgerAccounts, categories, eq, and, isNull, sql } from "./index";
+import { db, users, accounts as authAccounts, categories, eq, and, isNull, sql } from "./index";
 import { STATIC_DEFAULT_CATEGORIES } from "@ledger/core";
-import { randomUUID } from "crypto";
+import { randomBytes, randomUUID, scryptSync, timingSafeEqual } from "crypto";
 
 /**
- * Safe, idempotent seed function.
+ * Safe, idempotent startup seed. Runs on every API start (i.e. every release).
  *
  * Rules:
- * - NEVER deletes any existing users or their data
- * - Only ensures Super Admin user exists (creates if missing)
- * - Only ensures system-level categories exist (userId: null) — creates if 0 exist
- * - Only ensures Super Admin has default ledger account envelopes — creates if 0 exist
- * - All operations are "upsert-style" (check first, skip if already present)
+ * - NEVER deletes or overwrites existing data. Schema changes are additive only
+ *   (CREATE TABLE / ADD COLUMN IF NOT EXISTS).
+ * - Seeds only:
+ *     1. the system default categories (reference data the app needs) — only if none exist
+ *     2. the Super Admin account — only if missing. Its password is set once, on creation,
+ *        and never reset by later releases.
+ * - No demo users, accounts or transactions.
+ *
+ * Super Admin config:
+ *   SUPERADMIN_EMAIL     (default admin@ledger.com)
+ *   SUPERADMIN_PASSWORD  required in production for first creation; dev default "password123"
  */
+
+const IS_PRODUCTION = process.env.NODE_ENV === "production";
+
+/** Same scrypt format Better Auth uses ("<salt hex>:<key hex>"), so the admin can sign in normally. */
+function hashPassword(password: string): string {
+  const salt = randomBytes(16).toString("hex");
+  const key = scryptSync(password.normalize("NFKC"), salt, 64, { N: 16384, r: 16, p: 1, maxmem: 128 * 16384 * 16 * 2 });
+  return `${salt}:${key.toString("hex")}`;
+}
+
+function verifyPassword(stored: string, password: string): boolean {
+  const [salt, keyHex] = stored.split(":");
+  if (!salt || !keyHex) return false;
+  const key = scryptSync(password.normalize("NFKC"), salt, 64, { N: 16384, r: 16, p: 1, maxmem: 128 * 16384 * 16 * 2 });
+  const expected = Buffer.from(keyHex, "hex");
+  return expected.length === key.length && timingSafeEqual(expected, key);
+}
 export async function seed() {
   console.log("🌱 Running safe idempotent seed (no data will be deleted)...");
 
@@ -47,6 +70,7 @@ export async function seed() {
   await safeExec(sql`ALTER TABLE users ADD COLUMN IF NOT EXISTS avatar_url text`);
   await safeExec(sql`ALTER TABLE users ADD COLUMN IF NOT EXISTS role text NOT NULL DEFAULT 'user'`);
   await safeExec(sql`ALTER TABLE users ADD COLUMN IF NOT EXISTS base_currency text NOT NULL DEFAULT 'USD'`);
+  await safeExec(sql`ALTER TABLE users ADD COLUMN IF NOT EXISTS tour_completed_at timestamptz`);
 
   await safeExec(sql`CREATE TABLE IF NOT EXISTS sessions (
     id text PRIMARY KEY,
@@ -215,6 +239,61 @@ export async function seed() {
     created_at timestamptz NOT NULL DEFAULT now()
   )`);
 
+  // Tables used by debt plans, insights and goals (previously only created by drizzle-kit).
+  await safeExec(sql`CREATE TABLE IF NOT EXISTS debt_plans (
+    id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+    user_id text NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    strategy text NOT NULL DEFAULT 'avalanche',
+    extra_payment_minor bigint NOT NULL DEFAULT 0,
+    custom_order_ids jsonb,
+    updated_at timestamptz NOT NULL DEFAULT now()
+  )`);
+
+  await safeExec(sql`CREATE TABLE IF NOT EXISTS debt_payments (
+    id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+    debt_id uuid NOT NULL REFERENCES debts(id) ON DELETE CASCADE,
+    user_id text NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    amount_minor bigint NOT NULL,
+    paid_on date NOT NULL,
+    note text,
+    created_at timestamptz NOT NULL DEFAULT now()
+  )`);
+
+  await safeExec(sql`CREATE TABLE IF NOT EXISTS goals (
+    id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+    user_id text NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    name text NOT NULL,
+    target_minor bigint NOT NULL,
+    saved_minor bigint NOT NULL DEFAULT 0,
+    currency text NOT NULL DEFAULT 'GBP',
+    target_date date,
+    is_archived boolean NOT NULL DEFAULT false,
+    created_at timestamptz NOT NULL DEFAULT now(),
+    updated_at timestamptz NOT NULL DEFAULT now()
+  )`);
+
+  await safeExec(sql`CREATE TABLE IF NOT EXISTS sinking_funds (
+    id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+    user_id text NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    name text NOT NULL,
+    annual_amount_minor bigint NOT NULL,
+    currency text NOT NULL DEFAULT 'GBP',
+    due_month integer NOT NULL,
+    is_archived boolean NOT NULL DEFAULT false,
+    created_at timestamptz NOT NULL DEFAULT now(),
+    updated_at timestamptz NOT NULL DEFAULT now()
+  )`);
+
+  await safeExec(sql`CREATE TABLE IF NOT EXISTS insights (
+    id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+    user_id text NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    period_id uuid REFERENCES budget_periods(id) ON DELETE SET NULL,
+    rule_key text NOT NULL,
+    payload_json jsonb NOT NULL,
+    generated_at timestamptz NOT NULL DEFAULT now(),
+    dismissed_at timestamptz
+  )`);
+
   // ==========================================
   // 2. Ensure system-level default categories exist (userId: null)
   //    Only seeds if ZERO system categories exist — never overwrites existing data
@@ -268,77 +347,70 @@ export async function seed() {
   }
 
   // ==========================================
-  // 3. Ensure Super Admin user exists
-  //    Creates if missing, never deletes other users
+  // 3. Ensure the Super Admin exists (created once, never modified afterwards except to keep its role)
   // ==========================================
-  let [adminUser] = await db.select().from(users).where(eq(users.email, "admin@ledger.com"));
+  const adminEmail = (process.env["SUPERADMIN_EMAIL"] || "admin@ledger.com").trim().toLowerCase();
+  let [adminUser] = await db.select().from(users).where(eq(users.email, adminEmail));
 
   if (!adminUser) {
-    console.log("👑 Creating Super Admin user...");
-    [adminUser] = await db.insert(users).values({
-      id: randomUUID(),
-      email: "admin@ledger.com",
-      name: "System Administrator",
-      baseCurrency: "USD",
-      paydayAnchorDay: 1,
-      baselineIncomeMinor: 650000n,
-      role: "super_admin",
-    }).returning();
-    console.log("✓ Created Super Admin: admin@ledger.com");
+    console.log(`👑 Creating Super Admin: ${adminEmail}`);
+    [adminUser] = await db
+      .insert(users)
+      .values({
+        id: randomUUID(),
+        email: adminEmail,
+        name: "Administrator",
+        baseCurrency: "USD",
+        paydayAnchorDay: 1,
+        baselineIncomeMinor: 0n,
+        role: "super_admin",
+      })
+      .returning();
+  } else if (adminUser.role !== "super_admin") {
+    await db.update(users).set({ role: "super_admin" }).where(eq(users.id, adminUser.id));
+    console.log("✓ Restored Super Admin role");
   } else {
-    // Ensure the role is always super_admin
-    if (adminUser.role !== "super_admin") {
-      await db.update(users).set({ role: "super_admin" }).where(eq(users.id, adminUser.id));
-      console.log("✓ Updated Super Admin role");
-    } else {
-      console.log("✓ Super Admin already exists — skipping");
-    }
+    console.log("✓ Super Admin already exists — skipping");
   }
 
   // ==========================================
-  // 4. Ensure Super Admin has a password credential (password123)
-  //    Only inserts if no credential exists
+  // 4. Give the Super Admin a password — ONLY if it has none yet. Never resets an existing password.
   // ==========================================
-  const defaultPasswordHash = "f21a761f09c7075eb976679dc97979e1:4e028091e46dd28e92b2bc1b9e8d0c76c8a6720834fe2bb8fc775bde84adcc736566c8a3c30509c49bd578e5b3ec5830350f246bfa795f67c7d82df73c8729c5";
   const [existingCred] = await db
     .select()
     .from(authAccounts)
     .where(and(eq(authAccounts.userId, adminUser.id), eq(authAccounts.providerId, "credential")));
 
   if (!existingCred) {
-    await db.insert(authAccounts).values({
-      id: randomUUID(),
-      userId: adminUser.id,
-      accountId: adminUser.id,
-      providerId: "credential",
-      password: defaultPasswordHash,
-    });
-    console.log("✓ Created Super Admin password credential");
+    const password = process.env["SUPERADMIN_PASSWORD"] || (IS_PRODUCTION ? "" : "password123");
+    if (!password) {
+      console.warn(
+        "⚠️  SUPERADMIN_PASSWORD is not set — the Super Admin was created without a password and cannot sign in. " +
+          "Set SUPERADMIN_PASSWORD and restart once to give it one."
+      );
+    } else if (IS_PRODUCTION && password.length < 12) {
+      console.warn("⚠️  SUPERADMIN_PASSWORD must be at least 12 characters in production — no password was set.");
+    } else {
+      await db.insert(authAccounts).values({
+        id: randomUUID(),
+        userId: adminUser.id,
+        accountId: adminUser.id,
+        providerId: "credential",
+        password: hashPassword(password),
+      });
+      console.log("✓ Set Super Admin password (only happens once)");
+    }
+  } else if (IS_PRODUCTION && process.env["SUPERADMIN_PASSWORD"] && existingCred.password) {
+    // Older releases seeded the public default "password123". Replace it once with SUPERADMIN_PASSWORD.
+    // A password the admin chose themselves is never touched.
+    const next = process.env["SUPERADMIN_PASSWORD"];
+    if (next.length >= 12 && verifyPassword(existingCred.password, "password123")) {
+      await db.update(authAccounts).set({ password: hashPassword(next) }).where(eq(authAccounts.id, existingCred.id));
+      console.log("🔐 Replaced the insecure default Super Admin password with SUPERADMIN_PASSWORD");
+    }
   }
 
-  // ==========================================
-  // 5. Ensure Super Admin has default account envelopes
-  //    Only creates if the admin has ZERO accounts
-  // ==========================================
-  const [{ count: adminAccountCount }] = await db
-    .select({ count: sql<number>`count(*)` })
-    .from(ledgerAccounts)
-    .where(eq(ledgerAccounts.userId, adminUser.id));
-
-  if (Number(adminAccountCount) === 0) {
-    console.log("🏦 Seeding Super Admin default account envelopes...");
-    await db.insert(ledgerAccounts).values([
-      { userId: adminUser.id, name: "Checking Account", currency: adminUser.baseCurrency ?? "USD", sortOrder: 1 },
-      { userId: adminUser.id, name: "Emergency Savings", currency: adminUser.baseCurrency ?? "USD", sortOrder: 2 },
-      { userId: adminUser.id, name: "Credit Line", currency: adminUser.baseCurrency ?? "USD", sortOrder: 3 },
-      { userId: adminUser.id, name: "Cash Wallet", currency: adminUser.baseCurrency ?? "USD", sortOrder: 4 },
-    ]);
-    console.log("✓ Created 4 default account envelopes for Super Admin");
-  } else {
-    console.log(`✓ Super Admin accounts already exist (${adminAccountCount} found) — skipping`);
-  }
-
-  console.log("✅ Seed complete — no user data was modified or deleted.");
+  console.log("✅ Seed complete — nothing was deleted or overwritten.");
 }
 
 // Allow direct CLI execution: `tsx src/seed.ts` or `node dist/seed.js`

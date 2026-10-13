@@ -83,28 +83,29 @@ interface CategoryAvatarProps {
 
 export function CategoryAvatar({
   iconKey = "IconTag",
-  colour = "#10B981",
+  colour,
   size = 32,
   radius = "md",
 }: CategoryAvatarProps) {
   const IconComponent = ICON_MAP.get(iconKey || "IconTag") || Tag;
   const numSize = typeof size === "number" ? size : 32;
-  const iconSize = Math.max(14, Math.round(numSize * 0.55));
-  const bgColour = colour || "#10B981";
+  const iconSize = Math.max(14, Math.round(numSize * 0.5));
+  // Category colour is user data; fall back to a neutral token when missing.
+  const tint = colour || "var(--fg-3)";
 
   return (
-    <div
-      className="inline-flex items-center justify-center shrink-0 transition-transform hover:scale-105"
+    <span
+      aria-hidden
+      className="inline-flex shrink-0 items-center justify-center"
       style={{
         width: numSize,
         height: numSize,
-        borderRadius: radius === "xl" ? "50%" : radius === "xs" ? 6 : 10,
-        backgroundColor: `${bgColour}18`,
-        border: `1px solid ${bgColour}35`,
-        color: bgColour,
+        borderRadius: radius === "xl" ? "50%" : radius === "xs" ? 6 : Math.round(numSize * 0.3),
+        backgroundColor: `color-mix(in srgb, ${tint} 14%, transparent)`,
+        color: tint,
       }}
     >
-      <IconComponent size={iconSize} />
-    </div>
+      <IconComponent size={iconSize} strokeWidth={2} />
+    </span>
   );
 }

@@ -15,6 +15,14 @@ if [ ! -f .env ]; then
     echo "✅ Created .env with auto-generated BETTER_AUTH_SECRET."
 fi
 
+# Super Admin password: generated once on first deploy. It's only applied when the admin is first
+# created; later deploys never change it.
+if ! grep -q "^SUPERADMIN_PASSWORD=..*" .env; then
+    ADMIN_PW=$(openssl rand -base64 24 2>/dev/null | tr -d '/+=' | cut -c1-24)
+    grep -q "^SUPERADMIN_PASSWORD=" .env && sed -i "s/^SUPERADMIN_PASSWORD=.*/SUPERADMIN_PASSWORD=${ADMIN_PW}/" .env || echo "SUPERADMIN_PASSWORD=${ADMIN_PW}" >> .env
+    echo "🔐 Generated SUPERADMIN_PASSWORD in .env — note it down: ${ADMIN_PW}"
+fi
+
 # 2. Build and launch Docker containers
 echo "📦 Building and launching Docker containers..."
 docker compose down --remove-orphans || true
@@ -24,13 +32,19 @@ docker compose up -d
 echo "⏳ Waiting for PostgreSQL & API containers to be fully healthy..."
 sleep 10
 
-# 3. Run Database Migrations
-echo "🗄️ Running Drizzle Schema Push & Database Migrations..."
-docker compose exec -T api pnpm --filter @ledger/db db:push
-
-# 4. Seed initial database data
-echo "🌱 Seeding initial system accounts, categories & admin user..."
-docker compose exec -T api pnpm --filter @ledger/db db:seed || echo "Note: Seeding completed or skipped if already populated."
+# 3. Database
+# No manual migration or seed step: on every start the API runs an additive, idempotent setup
+# (CREATE TABLE / ADD COLUMN IF NOT EXISTS) and seeds only the default categories and the Super Admin
+# when they're missing. Nothing is ever dropped or deleted, so redeploys are safe.
+# Do NOT run `drizzle-kit push` against production — it can drop columns/tables and lose data.
+echo "🩺 Checking API health..."
+for i in $(seq 1 30); do
+    if docker compose exec -T api node -e "fetch('http://localhost:4000/health').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))" >/dev/null 2>&1; then
+        echo "✅ API is healthy."
+        break
+    fi
+    sleep 2
+done
 
 echo "🎉 Deployment Successful!"
 echo "------------------------------------------------------"
