@@ -45,8 +45,10 @@ SUPERADMIN_PASSWORD=AtLeast12CharsAndUnique
 
 # Frontend (baked in at build time)
 NEXT_PUBLIC_API_URL=https://api.yourdomain.com
-# Optional donation link (Buy Me a Coffee / Ko-fi / Stripe Payment Link). Empty = "Donations coming soon"
-NEXT_PUBLIC_DONATE_URL=
+# PayPal donations: Live REST client ID (developer.paypal.com → Apps & Credentials).
+# Empty = donors use the PayPal.me link instead of in-page buttons.
+NEXT_PUBLIC_PAYPAL_CLIENT_ID=
+NEXT_PUBLIC_PAYPAL_ME_LINK=https://paypal.me/yourname
 ```
 
 Generate the secret with `openssl rand -hex 32`. `BETTER_AUTH_SECRET` and `SUPERADMIN_PASSWORD` are required in production.
@@ -82,7 +84,7 @@ If you prefer using Coolify's built-in managed PostgreSQL database UI:
 3. **Step 3: Deploy Next.js Web (`apps/web`)**:
    - Add **+ Add New Resource** -> **Application** -> **Dockerfile**.
    - Set **Dockerfile Location**: `./Dockerfile.web`.
-   - Set Build Arguments: `NEXT_PUBLIC_API_URL=https://api.yourdomain.com` and (optional) `NEXT_PUBLIC_DONATE_URL=<your donation page>`.
+   - Set Build Arguments: `NEXT_PUBLIC_API_URL=https://api.yourdomain.com` and for donations `NEXT_PUBLIC_PAYPAL_CLIENT_ID=<live client id>` and `NEXT_PUBLIC_PAYPAL_ME_LINK=<your paypal.me link>`.
    - Set **Domain**: `https://app.yourdomain.com`.
 
 ---

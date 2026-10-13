@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useMemo, useState } from "react";
 import Link from "next/link";
+import type { Route } from "next";
 import {
   Check,
   Heart,
@@ -421,7 +422,7 @@ export default function SettingsPage() {
                   <Heart className="heartbeat fill-heart/25 text-heart" /> Ways to help
                 </Link>
               </Button>
-              <DonateButton>Buy me a coffee</DonateButton>
+              <DonateButton href={"/support#donate" as Route}>Buy me a coffee</DonateButton>
             </CardFooter>
           </Card>
         </div>

@@ -6,8 +6,10 @@ import { Check, Heart, Share2, Link2, ShieldCheck, Ban, Sparkles } from "lucide-
 import { PageHeader, SectionHeader, IconTile } from "@/components/ui/kit";
 import { Card } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
-import { DonateButton, DonationTiers } from "@/components/Support";
-import { DONATION_USES, DONATIONS_ENABLED } from "@/lib/donate";
+import { DonateButton } from "@/components/Support";
+import { DONATION_USES } from "@/lib/donate";
+import { DonateWidget } from "@/components/DonateWidget";
+import type { Route } from "next";
 import { toast } from "@/lib/toast";
 
 const PROMISES = [
@@ -58,7 +60,7 @@ export default function SupportPage() {
               Calm Coins better for everyone.
             </p>
             <div className="mt-6 flex flex-wrap gap-2">
-              <DonateButton variant="light">Buy me a coffee</DonateButton>
+              <DonateButton variant="light" href={"/support#donate" as Route}>Buy me a coffee</DonateButton>
               <button
                 type="button"
                 onClick={() => void share()}
@@ -84,13 +86,9 @@ export default function SupportPage() {
       <section className="space-y-4">
         <SectionHeader
           title="Pick a treat"
-          description={
-            DONATIONS_ENABLED
-              ? "Any amount helps. These are just ideas — you choose the amount on the next page."
-              : "Donations open soon. Any amount will help — these are just ideas."
-          }
+          description="Any amount helps. Pay securely with PayPal or a card — no PayPal account needed."
         />
-        <DonationTiers />
+        <DonateWidget />
       </section>
 
       <section className="space-y-4">

@@ -46,6 +46,8 @@ services:
       args:
         NEXT_PUBLIC_API_URL: ${NEXT_PUBLIC_API_URL:-http://api:4000}
         NEXT_PUBLIC_DONATE_URL: ${NEXT_PUBLIC_DONATE_URL:-}
+        NEXT_PUBLIC_PAYPAL_CLIENT_ID: ${NEXT_PUBLIC_PAYPAL_CLIENT_ID:-}
+        NEXT_PUBLIC_PAYPAL_ME_LINK: ${NEXT_PUBLIC_PAYPAL_ME_LINK:-}
     restart: always
     ports:
       - "3000:3000"

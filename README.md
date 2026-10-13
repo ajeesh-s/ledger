@@ -19,7 +19,7 @@ Calm Coins is a personal finance app built around one question: *how much is saf
 | **Insights** | Plain-language tips about your spending. |
 | **Settings** | Profile, base currency (150+), payday, usual income, categories, light/dark/system theme. |
 | **Guided tour** | 15-step spotlight tour of the real app. Offered once on each user's first sign-in; replay any time from **Take a tour** (sidebar) / **Tour** (mobile header). |
-| **Support** | Donation page (coffee / pizza / test-phone / laptop fund) — see [Donations](#donations). |
+| **Support & donations** | PayPal donations (Smart Buttons: PayPal or card) from the in-app Support page and the public `/donate` page — see [Donations](#donations). |
 | **Backoffice** | Super Admin area at `/admin`: users, roles, feature modules, usage stats. |
 
 Design: warm neutrals with the burgundy + gold Calm Coins brand, full light and dark themes, mobile-first layout (sidebar on desktop, bottom tab bar on phones), calm motion that respects *reduce motion*.
@@ -93,7 +93,9 @@ The API reads variables from the process environment (there is no automatic `.en
 | `API_INTERNAL_URL` | web (server) | `http://localhost:4000` dev / `http://api:4000` prod | Target of the `/v1` and `/api/auth` rewrites. |
 | `NEXT_PUBLIC_API_URL` | web (build) | — | Public API URL (build-time). |
 | `NEXT_PUBLIC_APP_URL` | web (build) | `http://localhost:3000` | Used for metadata. |
-| `NEXT_PUBLIC_DONATE_URL` | web (build) | *(unset → "Donations coming soon")* | Your Buy Me a Coffee / Ko-fi / GitHub Sponsors / Stripe Payment Link. |
+| `NEXT_PUBLIC_PAYPAL_CLIENT_ID` | web (build) | `test` sandbox in dev, unset in prod | PayPal **Live** REST client ID for in-page donation buttons. |
+| `NEXT_PUBLIC_PAYPAL_ME_LINK` | web (build) | `https://paypal.me/ajeeshsathyan` | PayPal.me page used as fallback and direct link. |
+| `NEXT_PUBLIC_DONATE_URL` | web (build) | *(unset → PayPal.me link)* | Optional override for plain donate links (Ko-fi, Buy Me a Coffee…). |
 
 ---
 
@@ -126,9 +128,14 @@ On every start (so on every release) the API runs [`packages/db/src/seed.ts`](pa
 
 ## Donations
 
-Calm Coins is free; donations keep it running. Set `NEXT_PUBLIC_DONATE_URL` at **build time** of the web app (Dockerfile build arg / docker-compose `args`). Until it is set, donate buttons show "Donations coming soon".
+Calm Coins is free; donations keep it running. Payments use **PayPal** (the same integration as the my-calc project, via `@paypal/react-paypal-js`):
 
-Tier names, suggested amounts and copy live in [`apps/web/lib/donate.ts`](apps/web/lib/donate.ts). Donating never unlocks anything — every user gets the same app.
+- **Where:** the in-app **Support** page (`/support`) and the public **`/donate`** page (no sign-in; landing-page tier cards link to `/donate?amount=N`).
+- **How:** pick a tier (☕ $3 · 🍕 $10 · 📱 $25 · 💻 $50) or a custom amount ($1–$10,000), then pay with PayPal or a debit/credit card in-page (PayPal Smart Buttons, order created and captured client-side, `intent: CAPTURE`, USD).
+- **Fallback:** if no client ID is configured, or the PayPal script is blocked (e.g. by an ad blocker), donors get a "Donate $N with PayPal" button that opens your PayPal.me link with the amount pre-filled.
+- **Privacy/performance:** the PayPal SDK is loaded only on those two pages, never elsewhere in the app. Card details never touch Calm Coins.
+- **Setup:** create a *Live* REST app at [developer.paypal.com](https://developer.paypal.com) → Apps & Credentials and set `NEXT_PUBLIC_PAYPAL_CLIENT_ID` (and `NEXT_PUBLIC_PAYPAL_ME_LINK` if yours differs) as **build-time** variables of the web app. Local dev uses PayPal's public sandbox client (`test`) automatically, so no real money moves.
+- Donations aren't recorded in the Calm Coins database — PayPal's dashboard is the record. Tier names, amounts and copy live in [`apps/web/lib/donate.ts`](apps/web/lib/donate.ts); the widget is [`components/DonateWidget.tsx`](apps/web/components/DonateWidget.tsx). Donating never unlocks anything.
 
 ---
 
@@ -148,4 +155,4 @@ Tier names, suggested amounts and copy live in [`apps/web/lib/donate.ts`](apps/w
 - **Coolify (recommended):** [coolify_deployment_guide.md](coolify_deployment_guide.md)
 - **Plain VPS with Docker Compose + Nginx:** [production_deployment_guide.md](production_deployment_guide.md) and [`deploy.sh`](deploy.sh)
 
-Before the first production start, set at least: `BETTER_AUTH_SECRET`, `BETTER_AUTH_URL`, `WEB_URL`, `SUPERADMIN_EMAIL`, `SUPERADMIN_PASSWORD`, strong `POSTGRES_*` credentials, and optionally `NEXT_PUBLIC_DONATE_URL`.
+Before the first production start, set at least: `BETTER_AUTH_SECRET`, `BETTER_AUTH_URL`, `WEB_URL`, `SUPERADMIN_EMAIL`, `SUPERADMIN_PASSWORD`, strong `POSTGRES_*` credentials, and for in-page PayPal donations `NEXT_PUBLIC_PAYPAL_CLIENT_ID` (web build argument).

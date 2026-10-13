@@ -131,8 +131,10 @@ In your **Hostinger hPanel** -> **DNS Zone Editor**, add `A` records pointing yo
 
    # ─── Next.js Public Client Environment (baked in at build time) ───
    NEXT_PUBLIC_API_URL=https://yourdomain.com
-   # Optional: your Buy Me a Coffee / Ko-fi / Stripe Payment Link. Empty = "Donations coming soon".
-   NEXT_PUBLIC_DONATE_URL=
+   # PayPal donations: Live REST client ID (developer.paypal.com → Apps & Credentials).
+   # Empty = donors use the PayPal.me link instead of in-page buttons.
+   NEXT_PUBLIC_PAYPAL_CLIENT_ID=
+   NEXT_PUBLIC_PAYPAL_ME_LINK=https://paypal.me/yourname
    ```
 
    > `BETTER_AUTH_SECRET` and `SUPERADMIN_PASSWORD` are required. If there's no `.env` yet, `deploy.sh` creates one with a random `BETTER_AUTH_SECRET`; whenever `SUPERADMIN_PASSWORD` is empty it generates one and prints it once — note it down.

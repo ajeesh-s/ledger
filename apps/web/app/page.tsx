@@ -399,7 +399,8 @@ export default function HomePage() {
                 <div>
                   <p className="text-[15px] font-semibold text-fg">Like it? Fuel the dev.</p>
                   <p className="mt-1 text-sm text-fg-2">
-                    Totally optional, and it doesn&apos;t unlock anything — everyone gets the same app.
+                    Totally optional, and it doesn&apos;t unlock anything — everyone gets the same app. Pay securely with
+                    PayPal or a card.
                   </p>
                 </div>
                 <DonationTiers className="sm:grid-cols-2 lg:grid-cols-2" />
@@ -473,7 +474,7 @@ export default function HomePage() {
                 ["/insights", "Insights"],
                 ["/accounts", "Accounts"],
                 ["/settings", "Settings"],
-                ["/support", "Support Calm Coins"],
+                ["/donate", "Donate"],
               ] as [Route, string][]
             ).map(([href, label]) => (
               <Link key={href} href={href} className="py-1 text-fg-2 transition-colors hover:text-fg">

@@ -3,78 +3,102 @@
 import * as React from "react";
 import Link from "next/link";
 import { motion } from "framer-motion";
-import { Heart, ExternalLink, X, Coffee } from "lucide-react";
-import { DONATE_URL, DONATIONS_ENABLED, DONATION_TIERS } from "@/lib/donate";
+import type { Route } from "next";
+import { Heart, X, Coffee } from "lucide-react";
+import { DONATION_TIERS, formatDonation } from "@/lib/donate";
 import { cn } from "@/lib/utils";
 
-/** Opens the donation page in a new tab, or shows "coming soon" when no link is configured. */
+/** Goes to the donation widget (public /donate page by default, or /support#donate inside the app). */
 export function DonateButton({
   children = "Support Calm Coins",
   className,
   variant = "gold",
+  href = "/donate",
 }: {
   children?: React.ReactNode;
   className?: string | undefined;
   variant?: "gold" | "light";
+  href?: Route | undefined;
 }) {
   const base =
     "inline-flex h-10 items-center justify-center gap-2 rounded-xl px-4 text-sm font-semibold transition-[filter,transform] active:scale-[0.98] [&_svg]:size-4";
   const tone =
     variant === "gold" ? "bg-gold text-[#2a1d05] shadow-card hover:brightness-105" : "bg-white text-[#4d1821] hover:bg-white/90";
-
-  if (!DONATIONS_ENABLED) {
-    return (
-      <span className={cn(base, tone, "cursor-not-allowed opacity-60", className)} title="Donation link coming soon">
-        <Coffee /> Donations coming soon
-      </span>
-    );
-  }
   return (
-    <a href={DONATE_URL} target="_blank" rel="noopener noreferrer" className={cn(base, tone, className)}>
+    <Link href={href} className={cn(base, tone, className)}>
       <Coffee />
       {children}
-      <ExternalLink className="size-3.5! opacity-60" />
-    </a>
+    </Link>
   );
 }
 
-/** The playful tier cards: coffee, pizza, phone fund, laptop fund. */
-export function DonationTiers({ className }: { className?: string | undefined }) {
+/**
+ * The playful tier cards: coffee, pizza, phone fund, laptop fund.
+ * With `onSelect` they act as a picker; otherwise each links to the donate page with its amount.
+ */
+export function DonationTiers({
+  className,
+  selected,
+  onSelect,
+  compact = false,
+}: {
+  className?: string | undefined;
+  selected?: number | null | undefined;
+  onSelect?: ((amount: number) => void) | undefined;
+  compact?: boolean | undefined;
+}) {
   return (
-    <div className={cn("stagger grid gap-3 sm:grid-cols-2 lg:grid-cols-4", className)}>
+    <div
+      role={onSelect ? "radiogroup" : undefined}
+      aria-label={onSelect ? "Donation amount" : undefined}
+      className={cn("stagger grid gap-3 sm:grid-cols-2 lg:grid-cols-4", className)}
+    >
       {DONATION_TIERS.map((tier) => {
         const Icon = tier.icon;
+        const active = onSelect !== undefined && selected === tier.amount;
         const inner = (
           <>
             <div className="flex items-center justify-between">
               <motion.span
                 whileHover={{ rotate: -8, scale: 1.08 }}
                 transition={{ type: "spring", stiffness: 400, damping: 15 }}
-                className="grid size-11 place-items-center rounded-2xl bg-gold-subtle text-gold-fg"
+                className={cn("grid place-items-center rounded-2xl bg-gold-subtle text-gold-fg", compact ? "size-9" : "size-11")}
               >
                 <Icon className="size-5" />
               </motion.span>
-              <span className="num rounded-full bg-surface-2 px-2.5 py-1 text-xs font-medium text-fg-2">
-                ~{tier.amount}
+              <span
+                className={cn(
+                  "num rounded-full px-2.5 py-1 text-xs font-semibold",
+                  active ? "bg-gold text-[#2a1d05]" : "bg-surface-2 text-fg-2"
+                )}
+              >
+                {formatDonation(tier.amount)}
               </span>
             </div>
-            <p className="mt-4 text-[15px] font-semibold text-fg">{tier.title}</p>
-            <p className="mt-1 text-[13px] text-fg-2">{tier.blurb}</p>
+            <p className={cn("font-semibold text-fg", compact ? "mt-3 text-sm" : "mt-4 text-[15px]")}>{tier.title}</p>
+            {!compact && <p className="mt-1 text-[13px] text-fg-2">{tier.blurb}</p>}
           </>
         );
-        // Only look clickable when there's somewhere to go.
         const cls = cn(
-          "group flex flex-col rounded-card border border-line bg-surface p-5 text-left shadow-card",
-          DONATIONS_ENABLED && "lift"
+          "lift group flex flex-col rounded-card border bg-surface text-left shadow-card",
+          compact ? "p-4" : "p-5",
+          active ? "border-gold ring-2 ring-gold/40" : "border-line"
         );
-        return DONATIONS_ENABLED ? (
-          <a key={tier.id} href={DONATE_URL} target="_blank" rel="noopener noreferrer" className={cls}>
+        return onSelect ? (
+          <button
+            key={tier.id}
+            type="button"
+            role="radio"
+            aria-checked={active}
+            onClick={() => onSelect(tier.amount)}
+            className={cls}
+          >
             {inner}
-          </a>
+          </button>
         ) : (
-          <div key={tier.id} className={cls}>
+          <Link key={tier.id} href={`/donate?amount=${tier.amount}` as Route} className={cls}>
             {inner}
-          </div>
+          </Link>
         );
       })}
     </div>
