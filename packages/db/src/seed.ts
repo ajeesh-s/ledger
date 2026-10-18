@@ -153,6 +153,12 @@ export async function seed() {
     updated_at timestamptz NOT NULL DEFAULT now()
   )`);
 
+  // Matches the drizzle schema's uniqueIndex. Lets bulk imports be retried safely (same clientId = no duplicate).
+  // safeExec skips it if an older database somehow already has clashing rows.
+  await safeExec(
+    sql`CREATE UNIQUE INDEX IF NOT EXISTS transactions_client_id_idx ON transactions (user_id, client_id)`
+  );
+
   await safeExec(sql`CREATE TABLE IF NOT EXISTS budget_periods (
     id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
     user_id text NOT NULL REFERENCES users(id) ON DELETE CASCADE,

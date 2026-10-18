@@ -12,6 +12,7 @@ Calm Coins is a personal finance app built around one question: *how much is saf
 | --- | --- |
 | **Dashboard** | *Safe to spend* (monthly income − debt minimums − budgeted envelopes), today / week / month / pay-cycle / custom stats, spending by category, recent activity, recurring bills. |
 | **Transactions** | Quick Log from anywhere (press **N**, or the **+** button on mobile), search, filters (type, account, category, pay cycle, custom dates), day-grouped ledger with daily totals, edit/delete, CSV export, repeat-as-bill. |
+| **Statement import** | Import any bank's Excel (`.xlsx`, `.xls`) or CSV export: map columns (auto-detected), review and fix every row, then save all at once — see [Importing bank statements](#importing-bank-statements). |
 | **Budget** | Pay cycles anchored to your payday (1st–28th). Envelopes per category with progress bars, overspent alerts, roll-over, "Suggest amounts". |
 | **Accounts** | Everyday, bills, savings… balances per account and transfers between them. |
 | **Debts** | Avalanche vs Snowball comparison, extra-payment simulator, debt-free date, log payments. |
@@ -123,6 +124,20 @@ On every start (so on every release) the API runs [`packages/db/src/seed.ts`](pa
 - **Seeds only** the 24 default categories (if none exist) and the Super Admin (if missing). No demo users, accounts or transactions.
 - **Super Admin password** comes from `SUPERADMIN_PASSWORD` and is set once, when the admin is created. Later releases never change it. Exception: if an old database still has the insecure legacy default (`password123`), it is replaced once with `SUPERADMIN_PASSWORD`.
 - Without `SUPERADMIN_PASSWORD` in production the admin is created without a password and a warning is logged.
+
+---
+
+## Importing bank statements
+
+**Transactions → Import statement** (`/transactions/import`) brings in transactions from any bank without a bank connection:
+
+1. **Upload** — pick the account and an Excel (`.xlsx`, `.xls`, `.ods`) or CSV/TXT file (≤ 10 MB). The file is parsed **in the browser** with [SheetJS](https://sheetjs.com) (loaded on demand, installed from the official SheetJS CDN — the npm `xlsx` package is outdated and vulnerable). Nothing is uploaded until you save.
+2. **Match columns** — the header row (banks often put account details above the table), date column, description column(s), amount column *or* separate money-out/money-in columns, date order (day/month vs month/day), number format (`1,234.56` vs `1.234,56`) and sign convention are detected from header names in several languages and from the data. A live preview shows how rows will be read.
+3. **Review & save** — every row is validated with the same rules as the rest of the app (real date, non-zero amount with the account currency's decimals, description ≤ 500 chars). Rows with problems are listed under *Needs fixing* and can be edited inline or excluded. Rows already in the account (same date, amount and description) are flagged and excluded; repeats within the file are flagged for a check. Categories are suggested from your earlier transactions with the same merchant. **Save all** stays disabled until every included row is valid, then shows a summary before saving.
+
+Saving calls `POST /v1/transactions/import` (≤ 5,000 rows): the server re-validates everything, checks the account and categories belong to the user, and writes all rows in **one database transaction** — all or nothing. Each row carries a stable `clientId` (unique per user), so retrying an import never creates duplicates.
+
+Parsing and validation live in [`apps/web/lib/import/statement.ts`](apps/web/lib/import/statement.ts) (unit-tested with Swedish, UK, US, German and Excel layouts).
 
 ---
 

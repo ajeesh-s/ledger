@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useState, useMemo, useCallback, useRef } from "react";
+import Link from "next/link";
 import { fetchApi } from "@/lib/api";
 import { currencyExponent, format, fromMinorUnits, getCurrencyInfo, minorToMajor } from "@ledger/core";
 import { toast } from "@/lib/toast";
@@ -36,6 +37,7 @@ import {
   Receipt,
   RotateCcw,
   Download,
+  Upload,
   TrendingUp,
   Wallet,
   X,
@@ -812,6 +814,12 @@ export default function TransactionsPage() {
         description="Search, filter and tidy up everything you've logged."
         actions={
           <>
+            <Button variant="outline" asChild>
+              <Link href="/transactions/import">
+                <Upload />
+                Import statement
+              </Link>
+            </Button>
             <Button variant="outline" onClick={handleExportCSV}>
               <Download />
               Export CSV

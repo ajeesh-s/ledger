@@ -2,10 +2,10 @@
 // Transactions CRUD — idempotency handling, filters, pagination, bigint minor-unit storage
 
 import type { FastifyInstance } from "fastify";
-import { db, transactions, idempotencyKeys, eq, and, gte, lte, desc, sql, ledgerAccounts } from "@ledger/db";
+import { db, transactions, idempotencyKeys, categories, eq, and, or, gte, lte, desc, sql, isNull, inArray, ledgerAccounts } from "@ledger/db";
 import { requireAuth, type AuthenticatedRequest } from "../../middleware/auth.js";
 import { z } from "zod";
-import { currencyField, dateField, minorField, noteField, parseBody, uuidField } from "./validation.js";
+import { currencyField, dateField, humanZodMessage, minorField, noteField, parseBody, uuidField, ValidationError } from "./validation.js";
 
 const TransactionQuerySchema = z.object({
   accountId: uuidField("account").optional(),
@@ -29,6 +29,26 @@ const CreateTransactionSchema = z.object({
 });
 
 const UpdateTransactionSchema = CreateTransactionSchema.partial();
+
+/** Max rows per statement import (one request, one database transaction). */
+export const IMPORT_MAX_ROWS = 5000;
+
+const ImportRowSchema = z.object({
+  // Stable per row so a retried import never creates duplicates (unique per user).
+  clientId: z.string().uuid("Each row needs a valid client id."),
+  occurredOn: dateField("date"),
+  amountMinor: minorField("amount", "nonzero"),
+  note: noteField(500),
+  categoryId: uuidField("category").nullable().optional(),
+});
+
+const ImportSchema = z.object({
+  accountId: uuidField("account"),
+  rows: z
+    .array(ImportRowSchema)
+    .min(1, "There's nothing to import.")
+    .max(IMPORT_MAX_ROWS, `Import at most ${IMPORT_MAX_ROWS} rows at a time.`),
+});
 
 /** True when the account exists and belongs to the user (prevents logging against someone else's account). */
 async function ownsAccount(userId: string, accountId: string) {
@@ -161,6 +181,85 @@ export async function transactionsRoutes(app: FastifyInstance) {
     }
 
     return reply.status(201).send({ data: newTx });
+  });
+
+  // POST /v1/transactions/import — Save a reviewed bank statement in one go.
+  // All rows are validated first; then everything is written in a single database transaction,
+  // so either every row is saved or none is. Rows whose clientId already exists are skipped (safe retry).
+  app.post("/import", { bodyLimit: 10 * 1024 * 1024 }, async (req, reply) => {
+    const authReq = req as AuthenticatedRequest;
+    const parsed = ImportSchema.safeParse(req.body ?? {});
+    if (!parsed.success) {
+      // Point at the statement row so the message is actionable ("Row 12: Use a valid date.").
+      const issue = parsed.error.issues[0];
+      const rowIndex = issue?.path[0] === "rows" && typeof issue.path[1] === "number" ? issue.path[1] : null;
+      const message = humanZodMessage(parsed.error);
+      throw new ValidationError(rowIndex === null ? message : `Row ${rowIndex + 1}: ${message}`, parsed.error.issues);
+    }
+    const body = parsed.data;
+    const userId = authReq.user.id;
+
+    const [account] = await db
+      .select()
+      .from(ledgerAccounts)
+      .where(and(eq(ledgerAccounts.id, body.accountId), eq(ledgerAccounts.userId, userId)))
+      .limit(1);
+    if (!account) return reply.status(404).send(ACCOUNT_NOT_FOUND);
+
+    // Every category must be the user's own or a shared default.
+    const categoryIds = [...new Set(body.rows.map((r) => r.categoryId).filter((id): id is string => !!id))];
+    if (categoryIds.length) {
+      const visible = await db
+        .select({ id: categories.id })
+        .from(categories)
+        .where(and(inArray(categories.id, categoryIds), or(eq(categories.userId, userId), isNull(categories.userId))));
+      const ok = new Set(visible.map((c: { id: string }) => c.id));
+      const missing = categoryIds.filter((id) => !ok.has(id));
+      if (missing.length) {
+        return reply.status(400).send({
+          error: { code: "VALIDATION_ERROR", message: "Some rows use a category that doesn't exist. Pick the category again." },
+        });
+      }
+    }
+
+    // Duplicate client ids inside the same request would violate the unique index.
+    const seen = new Set<string>();
+    for (const r of body.rows) {
+      if (seen.has(r.clientId)) {
+        return reply.status(400).send({ error: { code: "VALIDATION_ERROR", message: "Two rows share the same id." } });
+      }
+      seen.add(r.clientId);
+    }
+
+    const already = await db
+      .select({ clientId: transactions.clientId })
+      .from(transactions)
+      .where(and(eq(transactions.userId, userId), inArray(transactions.clientId, [...seen])));
+    const alreadySet = new Set(already.map((t: { clientId: string }) => t.clientId));
+    const toInsert = body.rows.filter((r) => !alreadySet.has(r.clientId));
+
+    const currency = (account.currency || authReq.user.baseCurrency || "USD").toUpperCase();
+    await db.transaction(async (tx: typeof db) => {
+      // Insert in chunks to keep each statement a reasonable size.
+      for (let i = 0; i < toInsert.length; i += 500) {
+        await tx.insert(transactions).values(
+          toInsert.slice(i, i + 500).map((r) => ({
+            clientId: r.clientId,
+            userId,
+            accountId: account.id,
+            categoryId: r.categoryId ?? null,
+            amountMinor: r.amountMinor,
+            currency,
+            occurredOn: r.occurredOn,
+            note: r.note ?? null,
+          }))
+        );
+      }
+    });
+
+    return reply.status(201).send({
+      data: { created: toInsert.length, skipped: body.rows.length - toInsert.length, currency },
+    });
   });
 
   // PATCH /v1/transactions/:id — Update transaction

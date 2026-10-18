@@ -326,6 +326,57 @@ describe("Fastify API Route Unit Tests (Super Admin)", () => {
   });
 
   // 13. Server-side validation — bad data is rejected with a 400 and a human message
+  describe("statement import", () => {
+    const send = (method: "POST" | "GET", url: string, payload?: unknown) =>
+      app.inject({ method, url, headers: { "x-user-email": adminEmail }, ...(payload ? { payload } : {}) });
+    let accountId = "";
+    const uuid = () => crypto.randomUUID();
+
+    beforeAll(async () => {
+      const acc = await send("POST", "/v1/accounts", { name: "Import test", currency: "SEK" });
+      accountId = acc.json().data.id;
+    });
+
+    it("saves every row in the account's currency and skips them on retry", async () => {
+      const rows = [
+        { clientId: uuid(), occurredOn: "2026-09-01", amountMinor: "-12550", note: "ICA Maxi" },
+        { clientId: uuid(), occurredOn: "2026-09-02", amountMinor: "3500000", note: "Salary" },
+      ];
+      const first = await send("POST", "/v1/transactions/import", { accountId, rows });
+      expect(first.statusCode).toBe(201);
+      expect(first.json().data).toEqual({ created: 2, skipped: 0, currency: "SEK" });
+
+      const retry = await send("POST", "/v1/transactions/import", { accountId, rows });
+      expect(retry.json().data).toEqual({ created: 0, skipped: 2, currency: "SEK" });
+
+      const list = await send("GET", `/v1/transactions?accountId=${accountId}&limit=50`);
+      expect(list.json().data.filter((t: { note: string }) => t.note === "ICA Maxi")).toHaveLength(1);
+    });
+
+    it("rejects the whole batch when one row is invalid, naming the row", async () => {
+      const before = (await send("GET", `/v1/transactions?accountId=${accountId}&limit=500`)).json().data.length;
+      const res = await send("POST", "/v1/transactions/import", {
+        accountId,
+        rows: [
+          { clientId: uuid(), occurredOn: "2026-09-03", amountMinor: "-100", note: "ok" },
+          { clientId: uuid(), occurredOn: "2026-02-30", amountMinor: "-100", note: "bad date" },
+        ],
+      });
+      expect(res.statusCode).toBe(400);
+      expect(res.json().error.message).toMatch(/^Row 2: /);
+      const after = (await send("GET", `/v1/transactions?accountId=${accountId}&limit=500`)).json().data.length;
+      expect(after).toBe(before);
+    });
+
+    it("refuses unknown accounts and categories", async () => {
+      const row = { clientId: uuid(), occurredOn: "2026-09-04", amountMinor: "-100", note: "x" };
+      expect((await send("POST", "/v1/transactions/import", { accountId: uuid(), rows: [row] })).statusCode).toBe(404);
+      const badCat = await send("POST", "/v1/transactions/import", { accountId, rows: [{ ...row, categoryId: uuid() }] });
+      expect(badCat.statusCode).toBe(400);
+      expect(badCat.json().error.message).toMatch(/category/);
+    });
+  });
+
   describe("request validation", () => {
     const h = { "x-user-email": adminEmail };
     const send = (method: "POST" | "PATCH" | "PUT", url: string, payload: unknown) =>
