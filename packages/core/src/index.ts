@@ -20,6 +20,9 @@ export {
   lt,
   lte,
   format,
+  currencyExponent,
+  majorToMinor,
+  minorToMajor,
   type Money,
 } from "./money/money";
 

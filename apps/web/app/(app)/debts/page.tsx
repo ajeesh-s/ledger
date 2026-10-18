@@ -2,7 +2,8 @@
 
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { fetchApi } from "@/lib/api";
-import { format, fromMinorUnits } from "@ledger/core";
+import { currencyExponent, format, fromMinorUnits, majorToMinor } from "@ledger/core";
+import { checkAmount, checkName, focusFirstError, type Check, toAmountInput } from "@/lib/validation";
 import { toast } from "@/lib/toast";
 import { LEDGER_CHANGED_EVENT } from "@/lib/use-ledger-refresh";
 import { cn } from "@/lib/utils";
@@ -69,30 +70,45 @@ function addMonths(months: number) {
   return d.toLocaleDateString(undefined, { month: "short", year: "numeric" });
 }
 
+/** APR in percent: 0–100 with at most 2 decimals. Empty means 0%. */
+function checkApr(raw: string | number): Check<number> {
+  const text = String(raw ?? "").trim().replace(",", ".");
+  if (text === "") return { ok: true, value: 0 };
+  if (!/^(\d+\.?\d*|\.\d+)$/.test(text)) {
+    return { ok: false, error: text.startsWith("-") ? "The rate can't be negative." : "Enter a number, like 19.9." };
+  }
+  const n = Number(text);
+  if (n > 100) return { ok: false, error: "Enter a rate from 0% to 100%." };
+  if ((text.split(".")[1] ?? "").length > 2) return { ok: false, error: "Use at most 2 decimal places." };
+  return { ok: true, value: n };
+}
+
 function MoneyInput({
   id,
   symbol,
   value,
   onChange,
   placeholder = "0.00",
+  invalid = false,
 }: {
   id: string;
   symbol: string;
   value: number | string;
   onChange: (v: string) => void;
   placeholder?: string;
+  invalid?: boolean;
 }) {
   return (
     <div className="relative">
       <span className="pointer-events-none absolute left-3.5 top-1/2 -translate-y-1/2 text-sm text-fg-3">{symbol}</span>
       <Input
         id={id}
-        type="number"
+        type="text"
         inputMode="decimal"
-        step="0.01"
-        min={0}
+        autoComplete="off"
         placeholder={placeholder}
         value={value}
+        aria-invalid={invalid}
         onFocus={(e) => e.target.select()}
         onChange={(e) => onChange(e.target.value)}
         className="num pl-8"
@@ -120,6 +136,8 @@ export default function DebtsPage() {
   const [balance, setBalance] = useState<number | string>("");
   const [apr, setApr] = useState<number | string>("");
   const [minPayment, setMinPayment] = useState<number | string>("");
+  const [errors, setErrors] = useState<Record<string, string | undefined>>({});
+  const clearError = (key: string) => setErrors((prev) => (prev[key] ? { ...prev, [key]: undefined } : prev));
 
   const simulate = useCallback(async (extraMinor: number) => {
     const res = await fetchApi<{ data: any }>("/v1/debts/simulate", {
@@ -151,7 +169,8 @@ export default function DebtsPage() {
   }, [loadDebts]);
 
   // Re-run the simulation (debounced) when the extra payment changes.
-  const extraMinor = Math.round((Number(extraPayment) || 0) * 100);
+  const extraCheck = checkAmount(extraPayment, userCurrency || "GBP", { optional: true, allowZero: true });
+  const extraMinor = extraCheck.ok ? Number(extraCheck.value.minor) : 0;
   useEffect(() => {
     if (extraMinor <= 0 || !baseline?.hasDebts) {
       setWithExtra(null);
@@ -173,69 +192,71 @@ export default function DebtsPage() {
     setBalance("");
     setApr("");
     setMinPayment("");
+    setErrors({});
     setModalOpen(true);
   };
 
   const openEditModal = (debt: any) => {
     setEditingDebt(debt);
     setName(debt.name);
-    setBalance(Number(debt.balanceMinor) / 100);
+    const cur = debt.currency || userCurrency || "GBP";
+    setBalance(toAmountInput(debt.balanceMinor, cur));
     setApr(debtApr(debt));
-    setMinPayment(debtMinMinor(debt) / 100);
+    setMinPayment(toAmountInput(debtMinMinor(debt), cur));
+    setErrors({});
     setModalOpen(true);
   };
 
   const handleSaveDebt = async (e?: React.FormEvent) => {
     e?.preventDefault();
-    if (!name.trim()) return;
+    const nameCheck = checkName(name, { label: "a name" });
+    const bal = checkAmount(balance, debtCurrency);
+    const aprCheck = checkApr(apr);
+    const min = checkAmount(minPayment, debtCurrency);
+    const nextErrors: Record<string, string | undefined> = {
+      name: nameCheck.ok ? undefined : nameCheck.error,
+      balance: bal.ok ? undefined : bal.error,
+      apr: aprCheck.ok ? undefined : aprCheck.error,
+      min: min.ok ? undefined : min.error,
+    };
+    setErrors(nextErrors);
+    if (!nameCheck.ok || !bal.ok || !aprCheck.ok || !min.ok) {
+      focusFirstError(nextErrors, (k) => `debt-${k}`);
+      return;
+    }
 
-    const balNum = Number(balance);
-    const aprNum = apr === "" ? 0 : Number(apr);
-    const minNum = Number(minPayment);
-    if (balance === "" || !Number.isFinite(balNum) || balNum <= 0) {
-      toast.error("Enter a balance", "The current balance must be more than zero.");
-      return;
-    }
-    if (!Number.isFinite(aprNum) || aprNum < 0 || aprNum > 100) {
-      toast.error("Check the interest rate", "APR must be between 0% and 100%.");
-      return;
-    }
-    if (minPayment === "" || !Number.isFinite(minNum) || minNum <= 0) {
-      toast.error("Enter a minimum payment", "The minimum monthly payment must be more than zero.");
-      return;
-    }
-    const monthlyInterest = (balNum * aprNum) / 100 / 12;
-    if (minNum <= monthlyInterest) {
+    const aprPct = aprCheck.value;
+    const monthlyInterestMinor = Math.round((Number(bal.value.minor) * aprPct) / 100 / 12);
+    if (Number(min.value.minor) <= monthlyInterestMinor) {
       toast.info(
         "Minimum doesn't cover interest",
-        `At ${aprNum}% this debt adds about ${symbol}${monthlyInterest.toFixed(2)} interest a month, so ${symbol}${minNum.toFixed(2)} won't pay it down on its own.`
+        `At ${aprPct}% this debt adds about ${money(monthlyInterestMinor, debtCurrency)} interest a month, so ${money(min.value.minor, debtCurrency)} won't pay it down on its own.`
       );
     }
 
     setSaving(true);
     try {
-      const balanceMinor = Math.round(Number(balance) * 100).toString();
-      const aprPct = Number(apr) || 0;
-      const minPaymentMinor = Math.round(Number(minPayment) * 100).toString();
+      const balanceMinor = bal.value.minor.toString();
+      const minPaymentMinor = min.value.minor.toString();
 
       if (editingDebt) {
         await fetchApi(`/v1/debts/${editingDebt.id}`, {
           method: "PATCH",
-          body: JSON.stringify({ name, balanceMinor, apr: aprPct, minPaymentMinor }),
+          body: JSON.stringify({ name: nameCheck.value, balanceMinor, apr: aprPct, minPaymentMinor }),
         });
-        toast.success("Debt updated", `Updated ${name}`);
+        toast.success("Debt updated", `Updated ${nameCheck.value}`);
       } else {
         await fetchApi("/v1/debts", {
           method: "POST",
           body: JSON.stringify({
-            name,
+            name: nameCheck.value,
             balanceMinor,
             apr: aprPct,
             minPaymentMinor,
-            currency: userCurrency || "GBP",
+            currency: debtCurrency,
           }),
         });
-        toast.success("Debt added", `Added ${name}`);
+        toast.success("Debt added", `Added ${nameCheck.value}`);
       }
       setModalOpen(false);
       void loadDebts();
@@ -260,14 +281,18 @@ export default function DebtsPage() {
 
   const [paymentModalOpen, setPaymentModalOpen] = useState(false);
   const [selectedDebtForPayment, setSelectedDebtForPayment] = useState<any | null>(null);
-  const [paymentAmount, setPaymentAmount] = useState<number | string>(0);
+  const [paymentAmount, setPaymentAmount] = useState<number | string>("");
+  const [paymentError, setPaymentError] = useState<string | undefined>();
   const [paymentAccount, setPaymentAccount] = useState<string>("");
   const [userAccounts, setUserAccounts] = useState<any[]>([]);
   const [paying, setPaying] = useState(false);
 
   const openPaymentModal = async (debt: any) => {
     setSelectedDebtForPayment(debt);
-    setPaymentAmount(debtMinMinor(debt) / 100);
+    const cur = debt.currency || userCurrency || "GBP";
+    // Suggest the minimum, but never more than what's left to pay.
+    setPaymentAmount(toAmountInput(Math.min(debtMinMinor(debt), Number(debt.balanceMinor)), cur));
+    setPaymentError(undefined);
 
     try {
       const accRes = await fetchApi<{ data: any[] }>("/v1/accounts");
@@ -280,20 +305,33 @@ export default function DebtsPage() {
   };
 
   const currency = userCurrency || "GBP";
+  // A debt keeps its own currency; new debts use the base currency.
+  const debtCurrency = editingDebt?.currency || currency;
+  const paymentCurrency = selectedDebtForPayment?.currency || currency;
+  const symbolFor = (cur: string) => (cur === currency ? symbol : cur);
+  const amountPlaceholder = (cur: string) => (currencyExponent(cur) === 0 ? "0" : "0.00");
 
   const handleConfirmPayment = async (e?: React.FormEvent) => {
     e?.preventDefault();
-    if (!selectedDebtForPayment || !paymentAmount || Number(paymentAmount) <= 0) {
-      toast.error("Enter an amount", "Please enter a payment amount above zero.");
+    if (!selectedDebtForPayment) return;
+    const balMinor = BigInt(selectedDebtForPayment.balanceMinor ?? 0);
+    const amt = checkAmount(paymentAmount, paymentCurrency);
+    const error = !amt.ok
+      ? amt.error
+      : amt.value.minor > balMinor
+        ? `That's more than the ${money(balMinor, paymentCurrency)} left to pay.`
+        : undefined;
+    if (error || !amt.ok) {
+      setPaymentError(error);
+      focusFirstError({ amount: error }, () => "pay-amount");
       return;
     }
+    setPaymentError(undefined);
 
     setPaying(true);
     try {
-      const balMinor = Number(selectedDebtForPayment.balanceMinor);
-      // Never record more than is owed.
-      const pAmt = Math.min(Number(paymentAmount), balMinor / 100);
-      const newBalMinor = Math.max(0, balMinor - Math.round(pAmt * 100)).toString();
+      const pAmt = amt.value.major;
+      const newBalMinor = (balMinor - amt.value.minor).toString();
 
       // 1. Update debt balance
       await fetchApi(`/v1/debts/${selectedDebtForPayment.id}`, {
@@ -305,7 +343,7 @@ export default function DebtsPage() {
       if (paymentAccount) {
         const pAcc = userAccounts.find((a) => a.id === paymentAccount);
         const accCurr = pAcc?.currency || currency;
-        const minor = Math.round(-Math.abs(pAmt) * 100).toString();
+        const minor = (-majorToMinor(pAmt, accCurr)).toString();
         // File the payment under the debt category (if the user has one) so it isn't "Uncategorised".
         const cats = await fetchApi<{ data: any[] }>("/v1/categories").catch(() => ({ data: [] as any[] }));
         const debtCat =
@@ -329,7 +367,7 @@ export default function DebtsPage() {
       if (newBalMinor === "0") {
         toast.success("Debt paid off", `${selectedDebtForPayment.name} is cleared. Nice work!`);
       } else {
-        toast.success("Payment logged", `${symbol}${pAmt.toFixed(2)} paid towards ${selectedDebtForPayment.name}.`);
+        toast.success("Payment logged", `${money(amt.value.minor, paymentCurrency)} paid towards ${selectedDebtForPayment.name}.`);
       }
 
       setPaymentModalOpen(false);
@@ -444,8 +482,15 @@ export default function DebtsPage() {
                 ]}
               />
               <div className="sm:w-44">
-                <Field label="Extra each month" htmlFor="extra-payment">
-                  <MoneyInput id="extra-payment" symbol={symbol} value={extraPayment} onChange={setExtraPayment} placeholder="0" />
+                <Field label="Extra each month" htmlFor="extra-payment" error={extraCheck.ok ? undefined : extraCheck.error}>
+                  <MoneyInput
+                    id="extra-payment"
+                    symbol={symbol}
+                    value={extraPayment}
+                    onChange={setExtraPayment}
+                    placeholder="0"
+                    invalid={!extraCheck.ok}
+                  />
                 </Field>
               </div>
             </div>
@@ -652,42 +697,68 @@ export default function DebtsPage() {
             <DialogDescription>Enter what you owe today, its interest rate and the minimum monthly payment.</DialogDescription>
           </DialogHeader>
 
-          <form onSubmit={handleSaveDebt} className="space-y-4">
-            <Field label="Name" htmlFor="debt-name">
+          <form onSubmit={handleSaveDebt} noValidate className="space-y-4">
+            <Field label="Name" htmlFor="debt-name" error={errors.name}>
               <Input
                 id="debt-name"
                 placeholder="e.g. Visa card, car loan"
                 value={name}
-                onChange={(e) => setName(e.target.value)}
-                required
+                maxLength={100}
+                aria-invalid={!!errors.name}
+                onChange={(e) => {
+                  setName(e.target.value);
+                  clearError("name");
+                }}
                 autoFocus
               />
             </Field>
 
-            <Field label="Current balance" htmlFor="debt-balance">
-              <MoneyInput id="debt-balance" symbol={symbol} value={balance} onChange={setBalance} />
+            <Field label="Current balance" htmlFor="debt-balance" error={errors.balance}>
+              <MoneyInput
+                id="debt-balance"
+                symbol={symbolFor(debtCurrency)}
+                placeholder={amountPlaceholder(debtCurrency)}
+                value={balance}
+                invalid={!!errors.balance}
+                onChange={(v) => {
+                  setBalance(v);
+                  clearError("balance");
+                }}
+              />
             </Field>
 
             <div className="grid grid-cols-2 gap-3">
-              <Field label="Interest rate (APR)" htmlFor="debt-apr">
+              <Field label="Interest rate (APR)" htmlFor="debt-apr" error={errors.apr}>
                 <div className="relative">
                   <Input
                     id="debt-apr"
-                    type="number"
+                    type="text"
                     inputMode="decimal"
-                    step="0.1"
-                    min={0}
-                    max={100}
+                    autoComplete="off"
                     placeholder="19.9"
                     value={apr}
-                    onChange={(e) => setApr(e.target.value)}
+                    aria-invalid={!!errors.apr}
+                    onChange={(e) => {
+                      setApr(e.target.value);
+                      clearError("apr");
+                    }}
                     className="num pr-8"
                   />
                   <span className="pointer-events-none absolute right-3.5 top-1/2 -translate-y-1/2 text-sm text-fg-3">%</span>
                 </div>
               </Field>
-              <Field label="Minimum payment" htmlFor="debt-min">
-                <MoneyInput id="debt-min" symbol={symbol} value={minPayment} onChange={setMinPayment} />
+              <Field label="Minimum payment" htmlFor="debt-min" error={errors.min}>
+                <MoneyInput
+                  id="debt-min"
+                  symbol={symbolFor(debtCurrency)}
+                  placeholder={amountPlaceholder(debtCurrency)}
+                  value={minPayment}
+                  invalid={!!errors.min}
+                  onChange={(v) => {
+                    setMinPayment(v);
+                    clearError("min");
+                  }}
+                />
               </Field>
             </div>
 
@@ -695,7 +766,7 @@ export default function DebtsPage() {
               <Button type="button" variant="outline" onClick={() => setModalOpen(false)}>
                 Cancel
               </Button>
-              <Button type="submit" disabled={saving || !name.trim()}>
+              <Button type="submit" disabled={saving}>
                 {saving ? "Saving…" : editingDebt ? "Save changes" : "Add debt"}
               </Button>
             </DialogFooter>
@@ -713,13 +784,28 @@ export default function DebtsPage() {
             </DialogDescription>
           </DialogHeader>
 
-          <form onSubmit={handleConfirmPayment} className="space-y-4">
+          <form onSubmit={handleConfirmPayment} noValidate className="space-y-4">
             <Field
               label="Amount"
               htmlFor="pay-amount"
-              hint={selectedDebtForPayment ? `Minimum is ${money(debtMinMinor(selectedDebtForPayment), selectedDebtForPayment.currency)}` : undefined}
+              error={paymentError}
+              hint={
+                selectedDebtForPayment
+                  ? `Minimum is ${money(debtMinMinor(selectedDebtForPayment), paymentCurrency)} · ${money(selectedDebtForPayment.balanceMinor, paymentCurrency)} left to pay`
+                  : undefined
+              }
             >
-              <MoneyInput id="pay-amount" symbol={symbol} value={paymentAmount} onChange={setPaymentAmount} />
+              <MoneyInput
+                id="pay-amount"
+                symbol={symbolFor(paymentCurrency)}
+                placeholder={amountPlaceholder(paymentCurrency)}
+                value={paymentAmount}
+                invalid={!!paymentError}
+                onChange={(v) => {
+                  setPaymentAmount(v);
+                  setPaymentError(undefined);
+                }}
+              />
             </Field>
 
             <Field label="Paid from" htmlFor="pay-account" hint={userAccounts.length === 0 ? "No accounts yet — only the balance will be updated." : undefined}>

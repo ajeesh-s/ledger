@@ -382,3 +382,30 @@ describe("format", () => {
     expect(Number(result.replace(/[^0-9.-]/g, ""))).toBeLessThan(0);
   });
 });
+
+import { currencyExponent, majorToMinor, minorToMajor } from "./money";
+
+describe("currency-aware major/minor conversion", () => {
+  it("uses each currency's real decimals", () => {
+    expect(currencyExponent("USD")).toBe(2);
+    expect(currencyExponent("JPY")).toBe(0);
+    expect(currencyExponent("huf")).toBe(0);
+  });
+
+  it("converts typed amounts to minor units", () => {
+    expect(majorToMinor(12.5, "USD")).toBe(1250n);
+    expect(majorToMinor(1000, "JPY")).toBe(1000n); // not 100000
+    expect(majorToMinor(-3.2, "EUR")).toBe(-320n);
+  });
+
+  it("rounds half away from zero without float noise", () => {
+    expect(majorToMinor(1.005, "USD")).toBe(101n);
+    expect(majorToMinor(0.1 + 0.2, "USD")).toBe(30n);
+    expect(majorToMinor(-1.005, "USD")).toBe(-101n);
+  });
+
+  it("converts minor units back for display/inputs", () => {
+    expect(minorToMajor(1250n, "USD")).toBe(12.5);
+    expect(minorToMajor("1000", "JPY")).toBe(1000);
+  });
+});

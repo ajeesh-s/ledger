@@ -27,6 +27,7 @@
 
 import type { Result } from "../shared/result";
 import { Err, Ok } from "../shared/result";
+import { getCurrencyInfo } from "../shared/currency";
 
 // ─── Brand ───────────────────────────────────────────────────────────────────
 
@@ -199,6 +200,7 @@ export function format(m: Money, locale = "en-GB"): string {
   return new Intl.NumberFormat(locale, {
     style: "currency",
     currency: m.currency,
+    currencyDisplay: "narrowSymbol",
     minimumFractionDigits: exponent,
     maximumFractionDigits: exponent,
   }).format(value);
@@ -206,8 +208,23 @@ export function format(m: Money, locale = "en-GB"): string {
 
 // ─── Internal helpers ─────────────────────────────────────────────────────────
 
-function currencyExponent(currency: string): number {
-  // Inline a small subset to avoid circular import with shared/currency.ts.
-  const ZERO_DECIMAL = new Set(["JPY", "KRW", "IDR", "VND", "HUF"]);
-  return ZERO_DECIMAL.has(currency) ? 0 : 2;
+/** Number of decimal places for a currency (e.g. 2 for USD, 0 for JPY), from the shared currency table. */
+export function currencyExponent(currency: string): number {
+  return getCurrencyInfo(currency).minorUnits;
+}
+
+/**
+ * Converts an amount typed by a user (major units, e.g. 12.5 dollars or 1000 yen) to integer minor units
+ * using the currency's real number of decimals. Rounds half away from zero.
+ */
+export function majorToMinor(amount: number, currency: string): bigint {
+  const factor = 10 ** currencyExponent(currency);
+  // toPrecision(15) removes binary noise first (1.005 * 100 = 100.49999… → 100.5 → 101).
+  const scaled = Math.round(Number((Math.abs(amount) * factor).toPrecision(15)));
+  return BigInt(amount < 0 ? -scaled : scaled);
+}
+
+/** Converts integer minor units to a plain number in major units (for inputs and charts — not for maths). */
+export function minorToMajor(amountMinor: bigint | number | string, currency: string): number {
+  return Number(amountMinor) / 10 ** currencyExponent(currency);
 }

@@ -17,6 +17,7 @@ import {
 } from "lucide-react";
 import { format, fromMinorUnits, getCurrencyInfo, STATIC_WORLD_CURRENCIES } from "@ledger/core";
 import { fetchApi } from "@/lib/api";
+import { checkAmount, checkInt, checkName, focusFirstError, toAmountInput } from "@/lib/validation";
 import { toast } from "@/lib/toast";
 import { useCurrency } from "@/lib/currency-context";
 import { cn } from "@/lib/utils";
@@ -65,6 +66,14 @@ const COLOUR_PRESETS = [
   "#8A3044",
 ];
 
+const CURRENCY_CODES = new Set(SORTED_CURRENCIES.map((c) => c.code));
+
+const ICON_KEYS = new Set(CATEGORY_ICON_LIBRARY.map((i) => i.key));
+
+const HEX_COLOUR_RE = /^#(?:[0-9a-f]{3}|[0-9a-f]{6})$/i;
+
+type Errors = Record<string, string | undefined>;
+
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 function ordinal(n: number) {
@@ -112,12 +121,14 @@ export default function SettingsPage() {
   // Profile
   const [name, setName] = useState("");
   const [savingProfile, setSavingProfile] = useState(false);
+  const [profileErrors, setProfileErrors] = useState<Errors>({});
 
   // Money & payday
   const [currency, setCurrency] = useState("GBP");
   const [paydayStartDay, setPaydayStartDay] = useState(1);
   const [baselineIncome, setBaselineIncome] = useState("");
   const [savingMoney, setSavingMoney] = useState(false);
+  const [moneyErrors, setMoneyErrors] = useState<Errors>({});
 
   const loadAll = useCallback(async () => {
     setLoading(true);
@@ -132,9 +143,10 @@ export default function SettingsPage() {
       setSettings(s);
       setCurrency(cur);
       setPaydayStartDay(s.paydayStartDay ?? 1);
-      const mu = getCurrencyInfo(cur).minorUnits;
-      const income = Number(s.baselineIncomeMinor ?? 0) / 10 ** mu;
-      setBaselineIncome(income ? String(income) : "");
+      const hasIncome = Number(s.baselineIncomeMinor ?? 0) !== 0;
+      setBaselineIncome(hasIncome ? toAmountInput(s.baselineIncomeMinor, cur) : "");
+      setProfileErrors({});
+      setMoneyErrors({});
       setName(meRes.data?.name ?? s.name ?? "");
       setMe(meRes.data);
       setRawCategories(catRes.data ?? []);
@@ -168,28 +180,34 @@ export default function SettingsPage() {
 
   const currencyInfo = getCurrencyInfo(currency);
   const savedIncomeMinor = String(settings.baselineIncomeMinor ?? "0");
-  const incomeMinor = (() => {
-    const n = parseFloat(baselineIncome);
-    if (!Number.isFinite(n) || n < 0) return "0";
-    return String(Math.round(n * 10 ** currencyInfo.minorUnits));
-  })();
+  // Converted with the *selected* currency's decimals (JPY has none, so ¥1000 is stored as 1000).
+  const incomeCheck = checkAmount(baselineIncome, currency, { optional: true, allowZero: true });
   const savedCurrency = settings.currency ?? settings.baseCurrency ?? "GBP";
   const moneyDirty =
     currency !== savedCurrency ||
     Number(paydayStartDay) !== Number(settings.paydayStartDay ?? 1) ||
-    incomeMinor !== savedIncomeMinor;
-  const paydayValid = Number.isInteger(Number(paydayStartDay)) && paydayStartDay >= 1 && paydayStartDay <= 28;
-  const profileDirty = name.trim() !== (me?.name ?? settings.name ?? "") && name.trim().length > 0;
+    // An invalid entry counts as a change so Save stays clickable and shows the message.
+    !incomeCheck.ok ||
+    incomeCheck.value.minor.toString() !== savedIncomeMinor;
+  const savedName = me?.name ?? settings.name ?? "";
+  const profileDirty = name.trim().replace(/\s+/g, " ") !== savedName;
 
-  const handleSaveProfile = async () => {
-    if (!name.trim()) return;
+  const handleSaveProfile = async (e?: React.FormEvent) => {
+    e?.preventDefault();
+    const nameCheck = checkName(name, { label: "your name" });
+    const errs: Errors = { name: nameCheck.ok ? undefined : nameCheck.error };
+    setProfileErrors(errs);
+    if (!nameCheck.ok) {
+      focusFirstError(errs, () => "profile-name");
+      return;
+    }
     setSavingProfile(true);
     try {
       const res = await fetchApi<{ data: any }>("/v1/users/me", {
         method: "PATCH",
-        body: JSON.stringify({ name: name.trim() }),
+        body: JSON.stringify({ name: nameCheck.value }),
       });
-      const savedName = res.data?.name ?? name.trim();
+      const savedName = res.data?.name ?? nameCheck.value;
       setMe((prev: any) => ({ ...(prev ?? {}), name: savedName }));
       setName(savedName);
       // Let the app shell (sidebar / account menu) pick up the new name without a reload.
@@ -202,20 +220,34 @@ export default function SettingsPage() {
     }
   };
 
-  const handleSaveMoney = async () => {
-    if (!paydayValid) return;
+  const MONEY_FIELD_IDS: Record<string, string> = { currency: "currency", payday: "payday", income: "baseline-income" };
+
+  const handleSaveMoney = async (e?: React.FormEvent) => {
+    e?.preventDefault();
+    const payday = checkInt(paydayStartDay, 1, 28, "Pick a payday from 1 to 28.");
+    const income = checkAmount(baselineIncome, currency, { optional: true, allowZero: true });
+    const errs: Errors = {
+      currency: CURRENCY_CODES.has(currency) ? undefined : "Pick a currency from the list.",
+      payday: payday.ok ? undefined : payday.error,
+      income: income.ok ? undefined : income.error,
+    };
+    setMoneyErrors(errs);
+    if (errs.currency || !payday.ok || !income.ok) {
+      focusFirstError(errs, (k) => MONEY_FIELD_IDS[k] ?? k);
+      return;
+    }
     setSavingMoney(true);
     try {
       await fetchApi("/v1/settings", {
         method: "PATCH",
         body: JSON.stringify({
-          paydayStartDay: Number(paydayStartDay),
+          paydayStartDay: payday.value,
           currency,
           baseCurrency: currency,
-          baselineIncomeMinor: incomeMinor,
+          baselineIncomeMinor: income.value.minor.toString(),
         }),
       });
-      toast.success("Money settings saved", `${currency} · payday on the ${ordinal(paydayStartDay)}`);
+      toast.success("Money settings saved", `${currency} · payday on the ${ordinal(payday.value)}`);
       await refreshCurrency();
       await loadAll();
     } catch (err: any) {
@@ -275,29 +307,35 @@ export default function SettingsPage() {
                 <CardDescription>How you appear in Calm Coins.</CardDescription>
               </div>
             </CardHeader>
-            {loading ? (
-              <FieldsSkeleton rows={2} />
-            ) : (
-              <div className="grid gap-4 sm:grid-cols-2">
-                <Field label="Name" htmlFor="profile-name">
-                  <Input
-                    id="profile-name"
-                    value={name}
-                    maxLength={100}
-                    autoComplete="name"
-                    onChange={(e) => setName(e.target.value)}
-                  />
-                </Field>
-                <Field label="Email" htmlFor="profile-email" hint="Used to sign in. Can't be changed here.">
-                  <Input id="profile-email" value={me?.email ?? settings.email ?? ""} readOnly disabled />
-                </Field>
-              </div>
-            )}
-            <CardFooter className="justify-end">
-              <Button onClick={handleSaveProfile} disabled={loading || savingProfile || !profileDirty}>
-                {savingProfile ? "Saving…" : "Save profile"}
-              </Button>
-            </CardFooter>
+            <form noValidate onSubmit={handleSaveProfile} className="contents">
+              {loading ? (
+                <FieldsSkeleton rows={2} />
+              ) : (
+                <div className="grid gap-4 sm:grid-cols-2">
+                  <Field label="Name" htmlFor="profile-name" error={profileErrors.name}>
+                    <Input
+                      id="profile-name"
+                      value={name}
+                      maxLength={100}
+                      autoComplete="name"
+                      aria-invalid={!!profileErrors.name}
+                      onChange={(e) => {
+                        setName(e.target.value);
+                        if (profileErrors.name) setProfileErrors({});
+                      }}
+                    />
+                  </Field>
+                  <Field label="Email" htmlFor="profile-email" hint="Used to sign in. Can't be changed here.">
+                    <Input id="profile-email" value={me?.email ?? settings.email ?? ""} readOnly disabled />
+                  </Field>
+                </div>
+              )}
+              <CardFooter className="justify-end">
+                <Button type="submit" disabled={loading || savingProfile || !profileDirty}>
+                  {savingProfile ? "Saving…" : "Save profile"}
+                </Button>
+              </CardFooter>
+            </form>
           </Card>
 
           {/* ── Money & payday ──────────────────────────────────── */}
@@ -308,87 +346,107 @@ export default function SettingsPage() {
                 <CardDescription>Your currency, when you get paid and how much you usually earn.</CardDescription>
               </div>
             </CardHeader>
-            {loading ? (
-              <FieldsSkeleton rows={3} />
-            ) : (
-              <div className="space-y-5">
-                <Field
-                  label="Base currency"
-                  htmlFor="currency"
-                  hint={`Amounts show like ${format(fromMinorUnits(123456n * BigInt(10 ** Math.max(0, currencyInfo.minorUnits - 2)), currencyInfo.code))}.`}
-                >
-                  <NativeSelect id="currency" value={currency} onChange={(e) => setCurrency(e.target.value)}>
-                    <optgroup label="Popular">
-                      {POPULAR_CURRENCIES.map((code) => {
-                        const c = getCurrencyInfo(code);
-                        return (
-                          <option key={`p-${code}`} value={code}>
-                            {c.code} — {c.name} ({c.symbol})
-                          </option>
-                        );
-                      })}
-                    </optgroup>
-                    <optgroup label="All currencies">
-                      {SORTED_CURRENCIES.filter((c) => !POPULAR_CURRENCIES.includes(c.code)).map((c) => (
-                        <option key={c.code} value={c.code}>
-                          {c.code} — {c.name} ({c.symbol})
-                        </option>
-                      ))}
-                    </optgroup>
-                  </NativeSelect>
-                </Field>
-
-                <div className="grid gap-5 sm:grid-cols-2">
+            <form noValidate onSubmit={handleSaveMoney} className="contents">
+              {loading ? (
+                <FieldsSkeleton rows={3} />
+              ) : (
+                <div className="space-y-5">
                   <Field
-                    label="Payday"
-                    htmlFor="payday"
-                    error={paydayValid ? undefined : "Pick a day between 1 and 28."}
-                    hint={`Your budget month runs from the ${ordinal(paydayStartDay)} to the ${ordinal(cycleEnd)} of the next month, so it lines up with your pay.`}
+                    label="Base currency"
+                    htmlFor="currency"
+                    error={moneyErrors.currency}
+                    hint={`Amounts show like ${format(fromMinorUnits(123456n * BigInt(10 ** Math.max(0, currencyInfo.minorUnits - 2)), currencyInfo.code))}.`}
                   >
                     <NativeSelect
-                      id="payday"
-                      value={paydayStartDay}
-                      onChange={(e) => setPaydayStartDay(Number(e.target.value))}
+                      id="currency"
+                      value={currency}
+                      aria-invalid={!!moneyErrors.currency}
+                      onChange={(e) => {
+                        setCurrency(e.target.value);
+                        // The income's allowed decimals depend on the currency, so re-check it on save.
+                        setMoneyErrors((prev) => ({ ...prev, currency: undefined, income: undefined }));
+                      }}
                     >
-                      {Array.from({ length: 28 }, (_, i) => i + 1).map((d) => (
-                        <option key={d} value={d}>
-                          {d === 1 ? "1st (calendar month)" : `${ordinal(d)} of the month`}
-                        </option>
-                      ))}
+                      <optgroup label="Popular">
+                        {POPULAR_CURRENCIES.map((code) => {
+                          const c = getCurrencyInfo(code);
+                          return (
+                            <option key={`p-${code}`} value={code}>
+                              {c.code} — {c.name} ({c.symbol})
+                            </option>
+                          );
+                        })}
+                      </optgroup>
+                      <optgroup label="All currencies">
+                        {SORTED_CURRENCIES.filter((c) => !POPULAR_CURRENCIES.includes(c.code)).map((c) => (
+                          <option key={c.code} value={c.code}>
+                            {c.code} — {c.name} ({c.symbol})
+                          </option>
+                        ))}
+                      </optgroup>
                     </NativeSelect>
                   </Field>
 
-                  <Field
-                    label="Usual monthly income"
-                    htmlFor="baseline-income"
-                    hint="Your take-home pay in a normal month. We use it to work out what's safe to spend."
-                  >
-                    <div className="relative">
-                      <span className="pointer-events-none absolute left-3.5 top-1/2 -translate-y-1/2 text-sm text-fg-3">
-                        {currencyInfo.symbol}
-                      </span>
-                      <Input
-                        id="baseline-income"
-                        type="number"
-                        inputMode="decimal"
-                        min={0}
-                        step={currencyInfo.minorUnits > 0 ? 1 / 10 ** currencyInfo.minorUnits : 1}
-                        placeholder="0"
-                        value={baselineIncome}
-                        onChange={(e) => setBaselineIncome(e.target.value)}
-                        className="num"
-                        style={{ paddingLeft: `${Math.max(2, currencyInfo.symbol.length * 0.6 + 1.6)}rem` }}
-                      />
-                    </div>
-                  </Field>
+                  <div className="grid gap-5 sm:grid-cols-2">
+                    <Field
+                      label="Payday"
+                      htmlFor="payday"
+                      error={moneyErrors.payday}
+                      hint={`Your budget month runs from the ${ordinal(paydayStartDay)} to the ${ordinal(cycleEnd)} of the next month, so it lines up with your pay.`}
+                    >
+                      <NativeSelect
+                        id="payday"
+                        value={paydayStartDay}
+                        aria-invalid={!!moneyErrors.payday}
+                        onChange={(e) => {
+                          setPaydayStartDay(Number(e.target.value));
+                          setMoneyErrors((prev) => ({ ...prev, payday: undefined }));
+                        }}
+                      >
+                        {Array.from({ length: 28 }, (_, i) => i + 1).map((d) => (
+                          <option key={d} value={d}>
+                            {d === 1 ? "1st (calendar month)" : `${ordinal(d)} of the month`}
+                          </option>
+                        ))}
+                      </NativeSelect>
+                    </Field>
+
+                    <Field
+                      label="Usual monthly income"
+                      htmlFor="baseline-income"
+                      error={moneyErrors.income}
+                      hint="Your take-home pay in a normal month. We use it to work out what's safe to spend."
+                    >
+                      <div className="relative">
+                        <span className="pointer-events-none absolute left-3.5 top-1/2 -translate-y-1/2 text-sm text-fg-3">
+                          {currencyInfo.symbol}
+                        </span>
+                        <Input
+                          id="baseline-income"
+                          type="text"
+                          inputMode="decimal"
+                          autoComplete="off"
+                          placeholder="0"
+                          value={baselineIncome}
+                          aria-invalid={!!moneyErrors.income}
+                          onChange={(e) => {
+                            setBaselineIncome(e.target.value);
+                            setMoneyErrors((prev) => ({ ...prev, income: undefined }));
+                          }}
+                          className="num"
+                          style={{ paddingLeft: `${Math.max(2, currencyInfo.symbol.length * 0.6 + 1.6)}rem` }}
+                        />
+                      </div>
+                    </Field>
+                  </div>
                 </div>
-              </div>
-            )}
-            <CardFooter className="justify-end">
-              <Button onClick={handleSaveMoney} disabled={loading || savingMoney || !moneyDirty || !paydayValid}>
-                {savingMoney ? "Saving…" : "Save changes"}
-              </Button>
-            </CardFooter>
+              )}
+              <CardFooter className="justify-end">
+                <Button type="submit" disabled={loading || savingMoney || !moneyDirty}>
+                  {savingMoney ? "Saving…" : "Save changes"}
+                </Button>
+              </CardFooter>
+            </form>
           </Card>
 
           {/* ── Appearance ──────────────────────────────────────── */}
@@ -470,6 +528,8 @@ function CategoriesSection({
   const [catColour, setCatColour] = useState("#10B981");
   const [catParentId, setCatParentId] = useState<string>("none");
   const [saving, setSaving] = useState(false);
+  const [catErrors, setCatErrors] = useState<Errors>({});
+  const clearCatError = (key: string) => setCatErrors((prev) => (prev[key] ? { ...prev, [key]: undefined } : prev));
 
   const [deleting, setDeleting] = useState<any | null>(null);
   const [deleteBusy, setDeleteBusy] = useState(false);
@@ -515,6 +575,7 @@ function CategoriesSection({
     setCatIconKey("IconTag");
     setCatColour("#10B981");
     setCatParentId("none");
+    setCatErrors({});
     setModalOpened(true);
   };
 
@@ -525,14 +586,75 @@ function CategoriesSection({
     setCatIconKey(cat.iconKey || "IconTag");
     setCatColour(cat.colour || "#10B981");
     setCatParentId(cat.parentId || "none");
+    setCatErrors({});
     setModalOpened(true);
   };
 
+  const CAT_FIELD_IDS: Record<string, string> = {
+    name: "cat-name",
+    kind: "cat-kind",
+    parent: "cat-parent",
+    icon: "cat-icon",
+    colour: "cat-colour",
+  };
+
+  const validateCategory = (): { errors: Errors; name: string | undefined } => {
+    const errors: Errors = {};
+    const nameCheck = checkName(catName, { label: "a category name" });
+    const parentId = catParentId === "none" ? null : catParentId;
+    const parent = parentId ? categories.find((c) => c.id === parentId) : null;
+    const hasChildren = !!editingCategory && categories.some((c) => c.parentId === editingCategory.id);
+
+    if (!nameCheck.ok) {
+      errors.name = nameCheck.error;
+    } else {
+      // No two categories with the same name in the same place (kind + parent), ignoring case.
+      const lower = nameCheck.value.toLowerCase();
+      const clash = categories.find(
+        (c) =>
+          c.id !== editingCategory?.id &&
+          c.kind === catKind &&
+          (c.parentId ?? null) === parentId &&
+          String(c.name).trim().replace(/\s+/g, " ").toLowerCase() === lower
+      );
+      if (clash) {
+        errors.name = parent
+          ? `${parent.name} already has a subcategory called "${clash.name}".`
+          : `You already have ${catKind === "income" ? "an income" : "an expense"} category called "${clash.name}".`;
+      }
+    }
+
+    if (hasChildren && editingCategory && catKind !== editingCategory.kind) {
+      errors.kind = "This category has subcategories, so its type can't change.";
+    }
+
+    if (parentId) {
+      if (!parent || !parentCategories.some((p) => p.id === parentId)) {
+        errors.parent = `Pick a top-level ${catKind} category, or Nothing.`;
+      } else if (hasChildren) {
+        errors.parent = "This category has subcategories, so it can't go inside another one.";
+      }
+    }
+
+    // Icons outside the picker are only fine if the category already had them (some defaults do).
+    if (!ICON_KEYS.has(catIconKey) && catIconKey !== editingCategory?.iconKey) {
+      errors.icon = "Pick an icon.";
+    }
+    if (!HEX_COLOUR_RE.test(catColour)) errors.colour = "Pick a colour.";
+
+    return { errors, name: nameCheck.ok ? nameCheck.value : undefined };
+  };
+
   const handleSaveCategory = async () => {
-    if (!catName.trim()) return;
+    const { errors, name } = validateCategory();
+    setCatErrors(errors);
+    if (Object.values(errors).some(Boolean) || !name) {
+      focusFirstError(errors, (k) => CAT_FIELD_IDS[k] ?? k);
+      return;
+    }
     setSaving(true);
     const payload = {
-      name: catName.trim(),
+      name,
       kind: catKind,
       iconKey: catIconKey,
       colour: catColour,
@@ -677,6 +799,7 @@ function CategoriesSection({
 
           <form
             className="space-y-4"
+            noValidate
             onSubmit={(e) => {
               e.preventDefault();
               void handleSaveCategory();
@@ -693,35 +816,52 @@ function CategoriesSection({
               </div>
             </div>
 
-            <Field label="Name" htmlFor="cat-name">
+            <Field label="Name" htmlFor="cat-name" error={catErrors.name}>
               <Input
                 id="cat-name"
                 placeholder="e.g. Groceries"
                 value={catName}
                 maxLength={100}
-                onChange={(e) => setCatName(e.target.value)}
+                aria-invalid={!!catErrors.name}
+                onChange={(e) => {
+                  setCatName(e.target.value);
+                  clearCatError("name");
+                }}
                 autoFocus
               />
             </Field>
 
             <div className="grid gap-4 sm:grid-cols-2">
-              <Field label="Type">
-                <SegmentedControl
-                  value={catKind}
-                  onChange={(v) => {
-                    setCatKind(v);
-                    setCatParentId("none");
-                  }}
-                  layoutId="cat-dialog-kind"
-                  className="w-full [&>button]:flex-1 [&>button]:justify-center"
-                  options={[
-                    { value: "expense", label: "Expense" },
-                    { value: "income", label: "Income" },
-                  ]}
-                />
+              <Field label="Type" error={catErrors.kind}>
+                <div id="cat-kind" tabIndex={-1} aria-invalid={!!catErrors.kind} className="rounded-xl outline-none">
+                  <SegmentedControl
+                    value={catKind}
+                    onChange={(v) => {
+                      setCatKind(v);
+                      // Parents must be the same kind, so switching kind resets the parent.
+                      setCatParentId("none");
+                      setCatErrors((prev) => ({ ...prev, kind: undefined, parent: undefined, name: undefined }));
+                    }}
+                    layoutId="cat-dialog-kind"
+                    className="w-full [&>button]:flex-1 [&>button]:justify-center"
+                    options={[
+                      { value: "expense", label: "Expense" },
+                      { value: "income", label: "Income" },
+                    ]}
+                  />
+                </div>
               </Field>
-              <Field label="Inside" htmlFor="cat-parent">
-                <NativeSelect id="cat-parent" value={catParentId} onChange={(e) => setCatParentId(e.target.value)}>
+              <Field label="Inside" htmlFor="cat-parent" error={catErrors.parent}>
+                <NativeSelect
+                  id="cat-parent"
+                  value={catParentId}
+                  aria-invalid={!!catErrors.parent}
+                  onChange={(e) => {
+                    setCatParentId(e.target.value);
+                    // The duplicate-name rule depends on the parent too.
+                    setCatErrors((prev) => ({ ...prev, parent: undefined, name: undefined }));
+                  }}
+                >
                   <option value="none">Nothing (top level)</option>
                   {parentCategories.map((p) => (
                     <option key={p.id} value={p.id}>
@@ -732,8 +872,15 @@ function CategoriesSection({
               </Field>
             </div>
 
-            <Field label="Icon">
-              <div className="grid grid-cols-8 gap-1.5" role="radiogroup" aria-label="Icon">
+            <Field label="Icon" error={catErrors.icon}>
+              <div
+                id="cat-icon"
+                tabIndex={-1}
+                className="grid grid-cols-8 gap-1.5 rounded-lg outline-none"
+                role="radiogroup"
+                aria-label="Icon"
+                aria-invalid={!!catErrors.icon}
+              >
                 {CATEGORY_ICON_LIBRARY.map((item) => {
                   const Icon = item.icon;
                   const active = item.key === catIconKey;
@@ -745,7 +892,10 @@ function CategoriesSection({
                       aria-checked={active}
                       aria-label={item.label}
                       title={item.label}
-                      onClick={() => setCatIconKey(item.key)}
+                      onClick={() => {
+                        setCatIconKey(item.key);
+                        clearCatError("icon");
+                      }}
                       className={cn(
                         "grid aspect-square place-items-center rounded-lg border transition-colors",
                         active
@@ -760,8 +910,8 @@ function CategoriesSection({
               </div>
             </Field>
 
-            <Field label="Colour">
-              <div className="flex flex-wrap items-center gap-2">
+            <Field label="Colour" error={catErrors.colour}>
+              <div id="cat-colour" tabIndex={-1} className="flex flex-wrap items-center gap-2 rounded-lg outline-none">
                 {COLOUR_PRESETS.map((hex) => {
                   const active = hex.toLowerCase() === catColour.toLowerCase();
                   return (
@@ -770,7 +920,10 @@ function CategoriesSection({
                       type="button"
                       aria-label={`Colour ${hex}`}
                       aria-pressed={active}
-                      onClick={() => setCatColour(hex)}
+                      onClick={() => {
+                        setCatColour(hex);
+                        clearCatError("colour");
+                      }}
                       className={cn(
                         "grid size-8 place-items-center rounded-full ring-offset-2 ring-offset-surface transition-shadow",
                         active && "ring-2 ring-fg"
@@ -787,7 +940,10 @@ function CategoriesSection({
                   <input
                     type="color"
                     value={catColour}
-                    onChange={(e) => setCatColour(e.target.value)}
+                    onChange={(e) => {
+                      setCatColour(e.target.value);
+                      clearCatError("colour");
+                    }}
                     className="absolute inset-0 cursor-pointer opacity-0"
                   />
                 </label>
@@ -798,7 +954,7 @@ function CategoriesSection({
               <Button type="button" variant="outline" onClick={() => setModalOpened(false)}>
                 Cancel
               </Button>
-              <Button type="submit" disabled={saving || !catName.trim()}>
+              <Button type="submit" disabled={saving}>
                 {saving ? "Saving…" : editingCategory ? "Save changes" : "Add category"}
               </Button>
             </DialogFooter>

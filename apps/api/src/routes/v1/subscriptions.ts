@@ -5,21 +5,26 @@ import type { FastifyInstance } from "fastify";
 import { db, userSubscriptions, transactions, eq, and, desc, lte } from "@ledger/db";
 import { requireAuth, type AuthenticatedRequest } from "../../middleware/auth.js";
 import { z } from "zod";
+import { currencyField, dateField, intField, minorField, nameField, parseBody, uuidField } from "./validation.js";
 
 const CreateSubscriptionSchema = z.object({
-  name: z.string().min(1).max(100),
-  amountMinor: z.coerce.bigint(),
-  currency: z.string().length(3).default("GBP"),
-  frequency: z.enum(["monthly", "yearly", "weekly"]).default("monthly"),
-  billingDay: z.number().int().min(1).max(31).nullable().optional(),
-  categoryId: z.string().uuid().nullable().optional(),
-  accountId: z.string().uuid().nullable().optional(),
-  nextBillingDate: z.string().nullable().optional(),
-  autoLog: z.boolean().default(false),
+  name: nameField("a name"),
+  amountMinor: minorField("amount", "positive"),
+  currency: currencyField().default("GBP"),
+  frequency: z
+    .enum(["monthly", "yearly", "weekly"], { errorMap: () => ({ message: "Frequency must be weekly, monthly or yearly." }) })
+    .default("monthly"),
+  billingDay: intField(1, 31, "Billing day must be a whole number from 1 to 31.").nullable().optional(),
+  categoryId: uuidField("category").nullable().optional(),
+  accountId: uuidField("account").nullable().optional(),
+  nextBillingDate: dateField("next billing date").nullable().optional(),
+  autoLog: z.boolean({ invalid_type_error: "Auto-log must be true or false." }).default(false),
 });
 
 const UpdateSubscriptionSchema = CreateSubscriptionSchema.partial().extend({
-  status: z.enum(["active", "paused", "cancelled"]).optional(),
+  status: z
+    .enum(["active", "paused", "cancelled"], { errorMap: () => ({ message: "Status must be active, paused or cancelled." }) })
+    .optional(),
 });
 
 export async function subscriptionsRoutes(app: FastifyInstance) {
@@ -46,7 +51,7 @@ export async function subscriptionsRoutes(app: FastifyInstance) {
   // POST /v1/subscriptions — Add a new subscription / recurring bill
   app.post("/", async (req, reply) => {
     const authReq = req as AuthenticatedRequest;
-    const body = CreateSubscriptionSchema.parse(req.body);
+    const body = parseBody(CreateSubscriptionSchema, req.body);
 
     const [inserted] = await db
       .insert(userSubscriptions)
@@ -72,7 +77,7 @@ export async function subscriptionsRoutes(app: FastifyInstance) {
   app.patch("/:id", async (req, reply) => {
     const authReq = req as AuthenticatedRequest;
     const { id } = req.params as { id: string };
-    const body = UpdateSubscriptionSchema.parse(req.body);
+    const body = parseBody(UpdateSubscriptionSchema, req.body);
 
     const [updated] = await db
       .update(userSubscriptions)

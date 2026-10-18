@@ -26,7 +26,8 @@ import { CategoryAvatar } from "@/components/CategoryAvatar";
 import { Card, CardHeader, CardTitle, CardDescription } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
-import { Input } from "@/components/ui/input";
+import { Field, Input } from "@/components/ui/input";
+import { checkDateRange, focusFirstError } from "@/lib/validation";
 import { AnimatedValue, EmptyState, PageHeader, SegmentedControl, Skeleton, StatCard } from "@/components/ui/kit";
 import { motion } from "framer-motion";
 
@@ -65,11 +66,11 @@ export default function DashboardPage() {
   const [timeframe, setTimeframe] = useState<TimeframeOption>("this_month");
   const [customStartDate, setCustomStartDate] = useState("");
   const [customEndDate, setCustomEndDate] = useState("");
+  const [rangeErrors, setRangeErrors] = useState<{ start?: string | undefined; end?: string | undefined }>({});
 
-  // The custom range is read through a ref so "Apply range" uses the dates currently in
-  // the inputs (the memoised loader only changes with the timeframe).
-  const customRangeRef = useRef({ start: customStartDate, end: customEndDate });
-  customRangeRef.current = { start: customStartDate, end: customEndDate };
+  // The last custom range that passed validation. Read through a ref so "Apply range" and
+  // background refreshes use it (the memoised loader only changes with the timeframe).
+  const customRangeRef = useRef({ start: "", end: "" });
 
   const loadDashboard = useCallback(async () => {
     setLoading(true);
@@ -106,10 +107,26 @@ export default function DashboardPage() {
       const now = new Date();
       const iso = (d: Date) =>
         `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
-      setCustomStartDate(iso(new Date(now.getFullYear(), now.getMonth(), 1)));
-      setCustomEndDate(iso(now));
+      const start = iso(new Date(now.getFullYear(), now.getMonth(), 1));
+      const end = iso(now);
+      setCustomStartDate(start);
+      setCustomEndDate(end);
+      customRangeRef.current = { start, end };
+      setRangeErrors({});
     }
     setTimeframe(next);
+  };
+
+  const applyCustomRange = (e: React.FormEvent) => {
+    e.preventDefault();
+    const check = checkDateRange(customStartDate, customEndDate);
+    setRangeErrors(check.errors);
+    if (!check.ok) {
+      focusFirstError(check.errors, (k) => (k === "start" ? "dash-start" : "dash-end"));
+      return;
+    }
+    customRangeRef.current = { start: customStartDate, end: customEndDate };
+    void loadDashboard();
   };
 
   const currency = data?.currency || userCurrency || "GBP";
@@ -171,18 +188,41 @@ export default function DashboardPage() {
       />
 
       {timeframe === "custom" && (
-        <Card className="flex flex-col gap-3 p-4 sm:flex-row sm:items-end sm:p-4">
-          <label className="flex-1 space-y-1.5">
-            <span className="text-[13px] font-medium text-fg">From</span>
-            <Input type="date" value={customStartDate} onChange={(e) => setCustomStartDate(e.target.value)} />
-          </label>
-          <label className="flex-1 space-y-1.5">
-            <span className="text-[13px] font-medium text-fg">To</span>
-            <Input type="date" value={customEndDate} onChange={(e) => setCustomEndDate(e.target.value)} />
-          </label>
-          <Button onClick={() => void loadDashboard()} disabled={!customStartDate || !customEndDate}>
-            Apply range
-          </Button>
+        <Card className="p-4 sm:p-4">
+          <form
+            noValidate
+            onSubmit={applyCustomRange}
+            className="flex flex-col gap-3 sm:flex-row sm:items-start"
+          >
+            <Field label="From" htmlFor="dash-start" error={rangeErrors.start} className="flex-1">
+              <Input
+                id="dash-start"
+                type="date"
+                value={customStartDate}
+                aria-invalid={!!rangeErrors.start}
+                onChange={(e) => {
+                  setCustomStartDate(e.target.value);
+                  // A new start can fix (or cause) the "end before start" message, so clear both.
+                  setRangeErrors({});
+                }}
+              />
+            </Field>
+            <Field label="To" htmlFor="dash-end" error={rangeErrors.end} className="flex-1">
+              <Input
+                id="dash-end"
+                type="date"
+                value={customEndDate}
+                aria-invalid={!!rangeErrors.end}
+                onChange={(e) => {
+                  setCustomEndDate(e.target.value);
+                  setRangeErrors((prev) => ({ ...prev, end: undefined }));
+                }}
+              />
+            </Field>
+            <Button type="submit" className="sm:mt-[25px]" disabled={!!rangeErrors.start || !!rangeErrors.end}>
+              Apply range
+            </Button>
+          </form>
         </Card>
       )}
 

@@ -4,13 +4,14 @@ import type { FastifyInstance } from "fastify";
 import { db, users, userModules, ledgerAccounts, eq, and } from "@ledger/db";
 import { requireAuth, type AuthenticatedRequest } from "../../middleware/auth.js";
 import { z } from "zod";
+import { currencyField, intField, minorField, nameField, parseBody } from "./validation.js";
 
 const UpdateUserSchema = z.object({
-  name: z.string().min(1).max(100).optional(),
-  baseCurrency: z.string().length(3).optional(),
-  paydayAnchorDay: z.number().int().min(1).max(28).optional(),
-  baselineIncomeMinor: z.coerce.bigint().optional(),
-  locale: z.string().optional(),
+  name: nameField("your name").optional(),
+  baseCurrency: currencyField({ known: true }).optional(),
+  paydayAnchorDay: intField(1, 28, "Payday must be a whole number from 1 to 28.").optional(),
+  baselineIncomeMinor: minorField("usual monthly income", "nonnegative").optional(),
+  locale: z.string().trim().max(35, "Locale is too long.").optional(),
 });
 
 const ModuleToggleSchema = z.object({
@@ -81,7 +82,7 @@ export async function usersRoutes(app: FastifyInstance) {
   // PATCH /v1/users/me — Update user profile & general settings (Currency, Payday Anchor, Baseline Income)
   app.patch("/me", async (req, reply) => {
     const authReq = req as AuthenticatedRequest;
-    const body = UpdateUserSchema.parse(req.body);
+    const body = parseBody(UpdateUserSchema, req.body);
 
     const updatePayload: Record<string, any> = {};
     if (body.name !== undefined) updatePayload["name"] = body.name;
@@ -115,7 +116,7 @@ export async function usersRoutes(app: FastifyInstance) {
   // POST /v1/users/modules — Toggle specific module
   app.post("/modules", async (req) => {
     const authReq = req as AuthenticatedRequest;
-    const body = ModuleToggleSchema.parse(req.body);
+    const body = parseBody(ModuleToggleSchema, req.body);
 
     await db
       .insert(userModules)

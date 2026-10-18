@@ -324,6 +324,155 @@ describe("Fastify API Route Unit Tests (Super Admin)", () => {
     expect(Array.isArray(json.data)).toBe(true);
     expect(json.data.length).toBe(4);
   });
+
+  // 13. Server-side validation — bad data is rejected with a 400 and a human message
+  describe("request validation", () => {
+    const h = { "x-user-email": adminEmail };
+    const send = (method: "POST" | "PATCH" | "PUT", url: string, payload: unknown) =>
+      app.inject({ method, url, headers: h, payload: payload as any });
+    const expect400 = (res: { statusCode: number; json: () => any }, match: RegExp) => {
+      expect(res.statusCode).toBe(400);
+      const json = res.json();
+      expect(json.error.code).toBe("VALIDATION_ERROR");
+      expect(json.error.message).toMatch(match);
+      // Never the raw Zod JSON dump
+      expect(json.error.message).not.toMatch(/^\s*\[/);
+    };
+
+    let accountId = "";
+    let expenseParentId = "";
+    let incomeParentId = "";
+    let childId = "";
+
+    beforeAll(async () => {
+      const acc = await send("POST", "/v1/accounts", { name: "Validation Account", currency: "GBP" });
+      accountId = acc.json().data.id;
+      const exp = await send("POST", "/v1/categories", { name: "Val Expense Parent", kind: "expense" });
+      expenseParentId = exp.json().data.id;
+      const inc = await send("POST", "/v1/categories", { name: "Val Income Parent", kind: "income" });
+      incomeParentId = inc.json().data.id;
+      const child = await send("POST", "/v1/categories", { name: "Val Child", kind: "expense", parentId: expenseParentId });
+      childId = child.json().data.id;
+    });
+
+    it("accounts: rejects blank, too-long names and bad currency codes; trims names", async () => {
+      expect400(await send("POST", "/v1/accounts", { name: "   " }), /Enter an account name\./);
+      expect400(await send("POST", "/v1/accounts", { name: "x".repeat(101) }), /under 100 characters/);
+      expect400(await send("POST", "/v1/accounts", { name: "Ok", currency: "G1P" }), /3-letter currency code/);
+      const ok = await send("POST", "/v1/accounts", { name: "  Spaced   Name  ", currency: "eur" });
+      expect(ok.statusCode).toBe(201);
+      expect(ok.json().data.name).toBe("Spaced Name");
+      expect(ok.json().data.currency).toBe("EUR");
+      expect400(await send("PATCH", `/v1/accounts/${accountId}`, { name: "" }), /Enter an account name\./);
+    });
+
+    it("transactions: rejects zero, non-integer and huge amounts, bad dates and long notes", async () => {
+      const base = { accountId, amountMinor: "-1250", occurredOn: "2026-03-01" };
+      expect400(await send("POST", "/v1/transactions", { ...base, amountMinor: "0" }), /can't be zero/);
+      expect400(await send("POST", "/v1/transactions", { ...base, amountMinor: "12.50" }), /whole number of minor units/);
+      expect400(await send("POST", "/v1/transactions", { ...base, amountMinor: "abc" }), /whole number of minor units/);
+      expect400(await send("POST", "/v1/transactions", { ...base, amountMinor: "100000000000001" }), /too large/);
+      expect400(await send("POST", "/v1/transactions", { ...base, occurredOn: "2026-02-30" }), /valid date/);
+      expect400(await send("POST", "/v1/transactions", { ...base, occurredOn: "03/01/2026" }), /valid date/);
+      expect400(await send("POST", "/v1/transactions", { ...base, note: "n".repeat(501) }), /under 500 characters/);
+      expect400(await send("POST", "/v1/transactions", { ...base, accountId: "nope" }), /valid account/);
+
+      const ok = await send("POST", "/v1/transactions", { ...base, note: "   " });
+      expect(ok.statusCode).toBe(201);
+      expect(ok.json().data.amountMinor).toBe("-1250");
+      expect(ok.json().data.note).toBeNull();
+      expect400(await send("PATCH", `/v1/transactions/${ok.json().data.id}`, { amountMinor: 0 }), /can't be zero/);
+    });
+
+    it("subscriptions: rejects non-positive amounts, bad frequency, billing day and dates", async () => {
+      const base = { name: "Streaming", amountMinor: "999", currency: "GBP" };
+      expect400(await send("POST", "/v1/subscriptions", { ...base, amountMinor: "-999" }), /above zero/);
+      expect400(await send("POST", "/v1/subscriptions", { ...base, amountMinor: "0" }), /above zero/);
+      expect400(await send("POST", "/v1/subscriptions", { ...base, frequency: "daily" }), /weekly, monthly or yearly/);
+      expect400(await send("POST", "/v1/subscriptions", { ...base, billingDay: 32 }), /1 to 31/);
+      expect400(await send("POST", "/v1/subscriptions", { ...base, nextBillingDate: "2026-13-01" }), /valid next billing date/);
+      expect400(await send("POST", "/v1/subscriptions", { ...base, name: " " }), /Enter a name\./);
+      const ok = await send("POST", "/v1/subscriptions", { ...base, billingDay: 31, nextBillingDate: "2026-01-31" });
+      expect(ok.statusCode).toBe(201);
+      expect400(await send("PATCH", `/v1/subscriptions/${ok.json().data.id}`, { status: "deleted" }), /active, paused or cancelled/);
+    });
+
+    it("debts: rejects bad APR, non-positive balance on create and negative balance on update", async () => {
+      const base = { name: "Card", balanceMinor: "100000", apr: 19.9, minPaymentMinor: "2500", currency: "GBP" };
+      expect400(await send("POST", "/v1/debts", { ...base, apr: 101 }), /APR must be a number from 0 to 100/);
+      expect400(await send("POST", "/v1/debts", { ...base, apr: -1 }), /APR/);
+      expect400(await send("POST", "/v1/debts", { ...base, balanceMinor: "0" }), /balance above zero/);
+      expect400(await send("POST", "/v1/debts", { ...base, minPaymentMinor: "0" }), /minimum payment above zero/);
+      const ok = await send("POST", "/v1/debts", base);
+      expect(ok.statusCode).toBe(201);
+      const id = ok.json().data.id;
+      expect400(await send("PATCH", `/v1/debts/${id}`, { balanceMinor: "-1" }), /can't be negative/);
+      // Paying down to zero is still allowed and settles the debt.
+      const paid = await send("PATCH", `/v1/debts/${id}`, { balanceMinor: "0" });
+      expect(paid.statusCode).toBe(200);
+      expect(paid.json().data.isSettled).toBe(true);
+      expect400(await send("PUT", "/v1/debts/plan", { strategy: "fastest", extraPaymentMinor: "0" }), /snowball, avalanche or custom/);
+      expect400(await send("PUT", "/v1/debts/plan", { strategy: "avalanche", extraPaymentMinor: "-5" }), /can't be negative/);
+    });
+
+    it("budget: rejects negative allocations but allows zero", async () => {
+      const period = await app.inject({ method: "GET", url: "/v1/budget/periods/current", headers: h });
+      const periodId = period.json().data.id;
+      const bad = await send("PUT", "/v1/budget/allocations", {
+        periodId,
+        allocations: [{ categoryId: expenseParentId, amountMinor: "-100" }],
+      });
+      expect400(bad, /can't be negative/);
+      expect400(await send("PUT", "/v1/budget/allocations", { periodId, allocations: "x" }), /as a list/);
+      const ok = await send("PUT", "/v1/budget/allocations", {
+        periodId,
+        allocations: [{ categoryId: expenseParentId, amountMinor: "0" }],
+      });
+      expect(ok.statusCode).toBe(200);
+    });
+
+    it("settings: rejects payday outside 1-28, unknown currencies and negative income", async () => {
+      expect400(await send("PATCH", "/v1/settings", { paydayStartDay: 29 }), /1 to 28/);
+      expect400(await send("PATCH", "/v1/settings", { paydayStartDay: 0 }), /1 to 28/);
+      expect400(await send("PATCH", "/v1/settings", { currency: "XYZ" }), /from the list/);
+      expect400(await send("PATCH", "/v1/settings", { baselineIncomeMinor: "-1" }), /can't be negative/);
+      expect400(await send("PATCH", "/v1/settings", { baselineIncomeMinor: "1.5" }), /whole number/);
+      const ok = await send("PATCH", "/v1/settings", { paydayStartDay: 1, currency: "GBP", baselineIncomeMinor: "0" });
+      expect(ok.statusCode).toBe(200);
+    });
+
+    it("users: rejects blank and too-long names", async () => {
+      expect400(await send("PATCH", "/v1/users/me", { name: "   " }), /Enter your name\./);
+      expect400(await send("PATCH", "/v1/users/me", { name: "y".repeat(101) }), /under 100 characters/);
+      expect400(await send("PATCH", "/v1/users/me", { paydayAnchorDay: 31 }), /1 to 28/);
+      const ok = await send("PATCH", "/v1/users/me", { name: "  System   Administrator " });
+      expect(ok.statusCode).toBe(200);
+      expect(ok.json().data.name).toBe("System Administrator");
+    });
+
+    it("categories: enforces kind, icon, colour and a valid top-level parent of the same kind", async () => {
+      expect400(await send("POST", "/v1/categories", { name: "X", kind: "transfer" }), /expense or income/);
+      expect400(await send("POST", "/v1/categories", { name: "", kind: "expense" }), /Enter a category name\./);
+      expect400(await send("POST", "/v1/categories", { name: "X", kind: "expense", colour: "red" }), /valid colour/);
+      expect400(await send("POST", "/v1/categories", { name: "X", kind: "expense", iconKey: "<svg>" }), /icon/);
+      expect400(
+        await send("POST", "/v1/categories", { name: "X", kind: "expense", parentId: "00000000-0000-4000-8000-000000000000" }),
+        /doesn't exist/
+      );
+      expect400(await send("POST", "/v1/categories", { name: "X", kind: "expense", parentId: incomeParentId }), /expense category too/);
+      expect400(await send("POST", "/v1/categories", { name: "X", kind: "expense", parentId: childId }), /top-level/);
+      expect400(await send("PATCH", `/v1/categories/${expenseParentId}`, { parentId: expenseParentId }), /inside itself/);
+      // A parent with subcategories can't be nested or switch kind.
+      expect400(await send("PATCH", `/v1/categories/${expenseParentId}`, { kind: "income" }), /subcategories/);
+      // Switching the child's kind without moving it out of its expense parent is rejected.
+      expect400(await send("PATCH", `/v1/categories/${childId}`, { kind: "income" }), /income category too/);
+      const moved = await send("PATCH", `/v1/categories/${childId}`, { kind: "income", parentId: incomeParentId });
+      expect(moved.statusCode).toBe(200);
+      const top = await send("PATCH", `/v1/categories/${childId}`, { parentId: "none" });
+      expect(top.statusCode).toBe(200);
+      expect(top.json().data.parentId).toBeNull();
+    });
+  });
 });
 
 

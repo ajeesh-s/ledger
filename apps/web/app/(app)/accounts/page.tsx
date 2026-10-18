@@ -2,12 +2,13 @@
 
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { ArrowLeftRight, Archive, Landmark, Pencil, Plus, Receipt, Wallet } from "lucide-react";
-import { format, fromMinorUnits } from "@ledger/core";
+import { currencyExponent, format, fromMinorUnits } from "@ledger/core";
 import { fetchApi } from "@/lib/api";
 import { toast } from "@/lib/toast";
 import { useCurrency } from "@/lib/currency-context";
 import { useLedgerRefresh } from "@/lib/use-ledger-refresh";
 import { cn } from "@/lib/utils";
+import { checkAmount, checkName, focusFirstError } from "@/lib/validation";
 import { Card } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
@@ -25,6 +26,16 @@ import { EmptyState, IconTile, PageHeader, Skeleton, StatCard } from "@/componen
 const NAME_SUGGESTIONS = ["Everyday", "Bills", "Savings", "Cash", "Credit card"];
 
 type Balance = { balanceMinor: bigint; count: number };
+type Errors = Record<string, string | undefined>;
+
+/** Transactions allow 500-character notes; the transfer adds a "Transfer to <account>: " prefix. */
+const TRANSFER_NOTE_MAX = 300;
+const TRANSFER_IDS: Record<string, string> = {
+  from: "transfer-from",
+  to: "transfer-to",
+  amount: "transfer-amount",
+  note: "transfer-note",
+};
 
 export default function AccountsPage() {
   const { currency: userCurrency } = useCurrency();
@@ -38,6 +49,7 @@ export default function AccountsPage() {
   const [name, setName] = useState("");
   const [currency, setCurrency] = useState("GBP");
   const [saving, setSaving] = useState(false);
+  const [nameError, setNameError] = useState<string | undefined>();
 
   // Archive
   const [archiveTarget, setArchiveTarget] = useState<any | null>(null);
@@ -50,6 +62,13 @@ export default function AccountsPage() {
   const [transferAmount, setTransferAmount] = useState("");
   const [transferNote, setTransferNote] = useState("");
   const [transferring, setTransferring] = useState(false);
+  const [transferErrors, setTransferErrors] = useState<Errors>({});
+  const clearTransferError = (...keys: string[]) =>
+    setTransferErrors((prev) => {
+      const next = { ...prev };
+      keys.forEach((k) => (next[k] = undefined));
+      return next;
+    });
 
   const loadAccounts = useCallback(async () => {
     setLoading(true);
@@ -95,6 +114,7 @@ export default function AccountsPage() {
     setEditingAccount(null);
     setName(presetName);
     setCurrency(userCurrency || "GBP");
+    setNameError(undefined);
     setModalOpen(true);
   };
 
@@ -102,13 +122,28 @@ export default function AccountsPage() {
     setEditingAccount(acc);
     setName(acc.name);
     setCurrency(acc.currency);
+    setNameError(undefined);
     setModalOpen(true);
   };
 
   const handleSave = async (e?: React.FormEvent) => {
     e?.preventDefault();
-    const trimmed = name.trim();
-    if (!trimmed) return;
+    if (saving) return;
+    const checked = checkName(name, { label: "an account name" });
+    let error = checked.ok ? undefined : checked.error;
+    if (checked.ok) {
+      const lower = checked.value.toLowerCase();
+      const duplicate = accounts.some(
+        (a) => a.id !== editingAccount?.id && String(a.name ?? "").trim().replace(/\s+/g, " ").toLowerCase() === lower
+      );
+      if (duplicate) error = "You already have an account with this name.";
+    }
+    setNameError(error);
+    if (error || !checked.ok) {
+      focusFirstError({ name: error }, () => "account-name");
+      return;
+    }
+    const trimmed = checked.value;
     setSaving(true);
     try {
       if (editingAccount) {
@@ -165,27 +200,39 @@ export default function AccountsPage() {
     setToAccount(accounts[1]?.id || "");
     setTransferAmount("");
     setTransferNote("Account transfer");
+    setTransferErrors({});
     setTransferModalOpen(true);
   };
 
   const handleExecuteTransfer = async (e?: React.FormEvent) => {
     e?.preventDefault();
-    if (!fromAccount || !toAccount || fromAccount === toAccount) {
-      toast.error("Pick two different accounts");
-      return;
+    if (transferring) return;
+    const fromAcc = accounts.find((a) => a.id === fromAccount);
+    const toAcc = accounts.find((a) => a.id === toAccount);
+    const fromCurrency: string = fromAcc?.currency || userCurrency || "GBP";
+
+    const next: Errors = {};
+    if (!fromAcc) next.from = "Choose an account to move money from.";
+    if (!toAcc) next.to = "Choose an account to move money to.";
+    else if (fromAcc && fromAcc.id === toAcc.id) next.to = "Choose a different account.";
+    else if (fromAcc && fromAcc.currency !== toAcc.currency) {
+      next.to = `These accounts use different currencies (${fromAcc.currency} and ${toAcc.currency}). Transfers need the same currency.`;
     }
-    const tAmt = Number(transferAmount);
-    if (!tAmt || tAmt <= 0) {
-      toast.error("Enter an amount above zero");
+    const amt = checkAmount(transferAmount, fromCurrency);
+    if (!amt.ok) next.amount = amt.error;
+    if (transferNote.trim().length > TRANSFER_NOTE_MAX) next.note = `Keep it under ${TRANSFER_NOTE_MAX} characters.`;
+
+    setTransferErrors(next);
+    if (Object.values(next).some(Boolean) || !amt.ok || !fromAcc || !toAcc) {
+      focusFirstError(next, (k) => TRANSFER_IDS[k] ?? k);
       return;
     }
 
     setTransferring(true);
     try {
-      const fromAcc = accounts.find((a) => a.id === fromAccount);
-      const toAcc = accounts.find((a) => a.id === toAccount);
-      const fromMinor = Math.round(-tAmt * 100).toString();
-      const toMinor = Math.round(tAmt * 100).toString();
+      const fromMinor = (-amt.value.minor).toString();
+      const toMinor = amt.value.minor.toString();
+      const noteText = transferNote.trim();
       // Local date — toISOString() is UTC and dates the transfer yesterday/tomorrow near midnight.
       const now = new Date();
       const today = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}-${String(now.getDate()).padStart(2, "0")}`;
@@ -196,9 +243,9 @@ export default function AccountsPage() {
         body: JSON.stringify({
           accountId: fromAccount,
           amountMinor: fromMinor,
-          currency: fromAcc?.currency || "GBP",
+          currency: fromCurrency,
           occurredOn: today,
-          note: `Transfer to ${toAcc?.name}: ${transferNote}`,
+          note: noteText ? `Transfer to ${toAcc.name}: ${noteText}` : `Transfer to ${toAcc.name}`,
         }),
       });
 
@@ -208,15 +255,15 @@ export default function AccountsPage() {
         body: JSON.stringify({
           accountId: toAccount,
           amountMinor: toMinor,
-          currency: toAcc?.currency || "GBP",
+          currency: toAcc.currency || fromCurrency,
           occurredOn: today,
-          note: `Transfer from ${fromAcc?.name}: ${transferNote}`,
+          note: noteText ? `Transfer from ${fromAcc.name}: ${noteText}` : `Transfer from ${fromAcc.name}`,
         }),
       });
 
       toast.success(
         "Transfer complete",
-        `Moved ${format(fromMinorUnits(BigInt(toMinor), fromAcc?.currency || "GBP"))} from ${fromAcc?.name} to ${toAcc?.name}.`
+        `Moved ${format(fromMinorUnits(amt.value.minor, fromCurrency))} from ${fromAcc.name} to ${toAcc.name}.`
       );
       setTransferModalOpen(false);
       void loadAccounts();
@@ -243,6 +290,14 @@ export default function AccountsPage() {
   }, [accounts, accountBalances, userCurrency]);
 
   const initialLoading = loading && accounts.length === 0;
+  const transferCurrency: string | undefined = accounts.find((a) => a.id === fromAccount)?.currency;
+  const transferExponent = (() => {
+    try {
+      return currencyExponent(transferCurrency || userCurrency || "GBP");
+    } catch {
+      return 2;
+    }
+  })();
   const fmt = (minor: bigint, cur: string) => format(fromMinorUnits(minor, cur));
 
   return (
@@ -403,7 +458,7 @@ export default function AccountsPage() {
       {/* ── Create / edit dialog ─────────────────────────────────────── */}
       <Dialog open={modalOpen} onOpenChange={setModalOpen}>
         <DialogContent className="sm:max-w-md">
-          <form onSubmit={handleSave} className="grid gap-5">
+          <form onSubmit={handleSave} noValidate className="grid gap-5">
             <DialogHeader>
               <DialogTitle>{editingAccount ? "Edit account" : "Add account"}</DialogTitle>
               <DialogDescription>
@@ -413,14 +468,18 @@ export default function AccountsPage() {
               </DialogDescription>
             </DialogHeader>
 
-            <Field label="Name" htmlFor="account-name">
+            <Field label="Name" htmlFor="account-name" error={nameError}>
               <Input
                 id="account-name"
                 autoFocus
                 placeholder="e.g. Everyday, Cash, Savings"
                 value={name}
                 maxLength={100}
-                onChange={(e) => setName(e.target.value)}
+                aria-invalid={!!nameError}
+                onChange={(e) => {
+                  setName(e.target.value);
+                  setNameError(undefined);
+                }}
               />
             </Field>
 
@@ -430,7 +489,10 @@ export default function AccountsPage() {
                   <button
                     key={s}
                     type="button"
-                    onClick={() => setName(s)}
+                    onClick={() => {
+                      setName(s);
+                      setNameError(undefined);
+                    }}
                     className={cn(
                       "rounded-full border px-3 py-1 text-xs font-medium transition-colors",
                       name === s
@@ -458,7 +520,7 @@ export default function AccountsPage() {
               <Button type="button" variant="outline" onClick={() => setModalOpen(false)}>
                 Cancel
               </Button>
-              <Button type="submit" disabled={saving || !name.trim()}>
+              <Button type="submit" disabled={saving}>
                 {saving ? "Saving…" : editingAccount ? "Save changes" : "Add account"}
               </Button>
             </DialogFooter>
@@ -489,15 +551,23 @@ export default function AccountsPage() {
       {/* ── Transfer dialog ──────────────────────────────────────────── */}
       <Dialog open={transferModalOpen} onOpenChange={setTransferModalOpen}>
         <DialogContent className="sm:max-w-md">
-          <form onSubmit={handleExecuteTransfer} className="grid gap-5">
+          <form onSubmit={handleExecuteTransfer} noValidate className="grid gap-5">
             <DialogHeader>
               <DialogTitle>Transfer between accounts</DialogTitle>
               <DialogDescription>Logs a matching withdrawal and deposit, dated today.</DialogDescription>
             </DialogHeader>
 
             <div className="grid gap-4 sm:grid-cols-2 sm:gap-3">
-              <Field label="From" htmlFor="transfer-from">
-                <NativeSelect id="transfer-from" value={fromAccount} onChange={(e) => setFromAccount(e.target.value)}>
+              <Field label="From" htmlFor="transfer-from" error={transferErrors.from}>
+                <NativeSelect
+                  id="transfer-from"
+                  value={fromAccount}
+                  aria-invalid={!!transferErrors.from}
+                  onChange={(e) => {
+                    setFromAccount(e.target.value);
+                    clearTransferError("from", "to", "amount");
+                  }}
+                >
                   {accounts.map((acc) => (
                     <option key={acc.id} value={acc.id}>
                       {acc.name} ({acc.currency})
@@ -505,16 +575,15 @@ export default function AccountsPage() {
                   ))}
                 </NativeSelect>
               </Field>
-              <Field
-                label="To"
-                htmlFor="transfer-to"
-                error={fromAccount && fromAccount === toAccount ? "Choose a different account" : undefined}
-              >
+              <Field label="To" htmlFor="transfer-to" error={transferErrors.to}>
                 <NativeSelect
                   id="transfer-to"
                   value={toAccount}
-                  onChange={(e) => setToAccount(e.target.value)}
-                  aria-invalid={!!fromAccount && fromAccount === toAccount}
+                  onChange={(e) => {
+                    setToAccount(e.target.value);
+                    clearTransferError("to");
+                  }}
+                  aria-invalid={!!transferErrors.to}
                 >
                   {accounts.map((acc) => (
                     <option key={acc.id} value={acc.id}>
@@ -525,26 +594,38 @@ export default function AccountsPage() {
               </Field>
             </div>
 
-            <Field label="Amount" htmlFor="transfer-amount">
+            <Field
+              label={transferCurrency ? `Amount (${transferCurrency})` : "Amount"}
+              htmlFor="transfer-amount"
+              error={transferErrors.amount}
+            >
               <Input
                 id="transfer-amount"
-                type="number"
+                type="text"
                 inputMode="decimal"
-                min={0}
-                step="0.01"
-                placeholder="0.00"
+                autoComplete="off"
+                placeholder={transferExponent > 0 ? `0.${"0".repeat(transferExponent)}` : "0"}
                 className="num"
                 value={transferAmount}
-                onChange={(e) => setTransferAmount(e.target.value)}
+                aria-invalid={!!transferErrors.amount}
+                onChange={(e) => {
+                  setTransferAmount(e.target.value);
+                  clearTransferError("amount");
+                }}
               />
             </Field>
 
-            <Field label="Note" htmlFor="transfer-note" hint="Optional">
+            <Field label="Note" htmlFor="transfer-note" hint="Optional" error={transferErrors.note}>
               <Input
                 id="transfer-note"
                 placeholder="e.g. Monthly savings"
                 value={transferNote}
-                onChange={(e) => setTransferNote(e.target.value)}
+                maxLength={TRANSFER_NOTE_MAX}
+                aria-invalid={!!transferErrors.note}
+                onChange={(e) => {
+                  setTransferNote(e.target.value);
+                  clearTransferError("note");
+                }}
               />
             </Field>
 
@@ -552,10 +633,7 @@ export default function AccountsPage() {
               <Button type="button" variant="outline" onClick={() => setTransferModalOpen(false)}>
                 Cancel
               </Button>
-              <Button
-                type="submit"
-                disabled={transferring || !transferAmount || Number(transferAmount) <= 0 || fromAccount === toAccount}
-              >
+              <Button type="submit" disabled={transferring}>
                 {transferring ? "Transferring…" : "Transfer"}
               </Button>
             </DialogFooter>

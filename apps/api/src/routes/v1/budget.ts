@@ -6,16 +6,21 @@ import { db, budgetPeriods, budgetAllocations, categories, debts, users, eq, and
 import { generatePeriod, computeSafeToSpend, fromMinorUnits, toMinorUnits, type Money } from "@ledger/core";
 import { requireAuth, type AuthenticatedRequest } from "../../middleware/auth.js";
 import { z } from "zod";
+import { minorField, parseBody, uuidField } from "./validation.js";
 
 const SaveAllocationsSchema = z.object({
-  periodId: z.string().uuid(),
-  allocations: z.array(
-    z.object({
-      categoryId: z.string().uuid(),
-      amountMinor: z.coerce.bigint(),
-      rollover: z.boolean().default(false),
-    })
-  ),
+  periodId: uuidField("budget period"),
+  allocations: z
+    .array(
+      z.object({
+        categoryId: uuidField("category"),
+        // 0 is fine: an envelope set to nothing.
+        amountMinor: minorField("budget amount", "nonnegative"),
+        rollover: z.boolean({ invalid_type_error: "Rollover must be true or false." }).default(false),
+      }),
+      { required_error: "Send the budget allocations.", invalid_type_error: "Send the budget allocations as a list." }
+    )
+    .max(1000, "Too many budget allocations in one request."),
 });
 
 export async function budgetRoutes(app: FastifyInstance) {
@@ -142,7 +147,7 @@ export async function budgetRoutes(app: FastifyInstance) {
   // PUT /v1/budget/allocations — Upsert allocations for a period
   app.put("/allocations", async (req, reply) => {
     const authReq = req as AuthenticatedRequest;
-    const body = SaveAllocationsSchema.parse(req.body);
+    const body = parseBody(SaveAllocationsSchema, req.body);
 
     // Only allow writing to the caller's own budget period.
     const [ownPeriod] = await db

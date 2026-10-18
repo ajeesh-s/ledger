@@ -39,6 +39,8 @@ interface CategorySelectProps {
   id?: string | undefined;
   /** Show a "clear" option that calls onChange(""), e.g. for filters. */
   clearLabel?: string | undefined;
+  /** Marks the control invalid (red border + aria-invalid) when its form field has an error. */
+  invalid?: boolean | undefined;
 }
 
 export function CategorySelect({
@@ -50,8 +52,28 @@ export function CategorySelect({
   className = "",
   id,
   clearLabel,
+  invalid = false,
 }: CategorySelectProps) {
   const [open, setOpen] = useState(false);
+  // Open upwards when there isn't room for the panel below (short dialogs, bottom of the screen).
+  const [openUp, setOpenUp] = useState(false);
+  const [listMaxHeight, setListMaxHeight] = useState(256);
+  const toggleOpen = () => {
+    if (!open && dropdownRef.current) {
+      // Measure against the surrounding dialog (which clips its content) or the viewport.
+      const r = dropdownRef.current.getBoundingClientRect();
+      const box = dropdownRef.current.closest('[role="dialog"]')?.getBoundingClientRect();
+      const top = Math.max(box?.top ?? 0, 0);
+      const bottom = Math.min(box?.bottom ?? window.innerHeight, window.innerHeight);
+      const below = bottom - r.bottom - 12;
+      const above = r.top - top - 12;
+      const chrome = 110; // search + tabs + padding above the list
+      const up = below < 256 + chrome && above > below;
+      setOpenUp(up);
+      setListMaxHeight(Math.max(140, Math.min(256, (up ? above : below) - chrome)));
+    }
+    setOpen((prev) => !prev);
+  };
   const [searchQuery, setSearchQuery] = useState("");
   const [selectedKindTab, setSelectedKindTab] = useState<"all" | "expense" | "income">(kindFilter);
   const dropdownRef = useRef<HTMLDivElement>(null);
@@ -160,10 +182,12 @@ export function CategorySelect({
         type="button"
         aria-haspopup="listbox"
         aria-expanded={open}
-        onClick={() => setOpen((prev) => !prev)}
+        aria-invalid={invalid || undefined}
+        onClick={toggleOpen}
         className={cn(
           "flex h-10 w-full items-center justify-between gap-2 rounded-xl border border-line bg-surface px-3 text-left text-sm shadow-card transition-[border-color,box-shadow] hover:border-line-strong focus:border-accent focus:outline-none focus:ring-4 focus:ring-accent/15",
-          open && "border-accent ring-4 ring-accent/15"
+          open && "border-accent ring-4 ring-accent/15",
+          invalid && !open && "border-negative focus:ring-negative/15"
         )}
       >
         <span className="flex min-w-0 items-center gap-2">
@@ -184,7 +208,13 @@ export function CategorySelect({
       </button>
 
       {open && (
-        <div className="absolute left-0 right-0 z-50 mt-1.5 min-w-[260px] overflow-hidden rounded-xl border border-line bg-surface shadow-overlay animate-in fade-in-0 zoom-in-95 duration-150">
+        <div
+          className={cn(
+            "absolute left-0 right-0 z-50 min-w-[260px] overflow-hidden",
+            openUp ? "bottom-full mb-1.5 origin-bottom" : "top-full mt-1.5 origin-top"
+          )}
+        >
+        <div className="overflow-hidden rounded-xl border border-line bg-surface shadow-overlay animate-in fade-in-0 zoom-in-95 duration-150">
           <div className="space-y-2 border-b border-line p-2">
             <div className="relative">
               <Search className="pointer-events-none absolute left-2.5 top-1/2 size-4 -translate-y-1/2 text-fg-3" />
@@ -225,7 +255,7 @@ export function CategorySelect({
             )}
           </div>
 
-          <div role="listbox" className="max-h-64 space-y-1 overflow-y-auto p-1.5">
+          <div role="listbox" className="space-y-1 overflow-y-auto p-1.5" style={{ maxHeight: listMaxHeight }}>
             {clearLabel && !searchQuery && (
               <button type="button" onClick={() => pick("")} className={itemClass(!value)}>
                 <span className="flex items-center gap-2">
@@ -291,6 +321,7 @@ export function CategorySelect({
               </>
             )}
           </div>
+        </div>
         </div>
       )}
     </div>

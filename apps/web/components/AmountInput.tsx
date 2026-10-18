@@ -3,6 +3,7 @@
 import * as React from "react";
 import { cn } from "@/lib/utils";
 import { useCurrency } from "@/lib/currency-context";
+import { currencyExponent } from "@ledger/core";
 
 export interface AmountInputProps {
   value: number | string;
@@ -14,8 +15,16 @@ export interface AmountInputProps {
   /** `xl` is the large, centred amount used at the top of transaction forms. */
   size?: "sm" | "md" | "lg" | "xs" | "xl" | undefined;
   className?: string | undefined;
+  /** Shows the "*" marker next to the label (validation is done by the form, not the browser). */
   required?: boolean | undefined;
+  /** @deprecated Kept for compatibility; validate with checkAmount instead. */
   min?: number | undefined;
+  /** ISO currency the amount is in — drives the placeholder and quick-pill rounding. Defaults to the user's currency. */
+  currency?: string | undefined;
+  /** Inline error shown under the field (also sets aria-invalid). */
+  error?: React.ReactNode | undefined;
+  /** Mark the field invalid without rendering a message here (e.g. when the form shows it elsewhere). */
+  invalid?: boolean | undefined;
   id?: string | undefined;
   autoFocus?: boolean | undefined;
   /** Text colour for the value (e.g. "text-positive" for income). */
@@ -30,12 +39,14 @@ export const AmountInput = React.forwardRef<HTMLInputElement, AmountInputProps>(
     onChange,
     currencySymbol,
     quickPills = false,
-    placeholder = "0.00",
+    placeholder: placeholderProp,
     label,
     size = "md",
     className,
     required,
-    min = 0,
+    currency: currencyProp,
+    error,
+    invalid,
     id,
     autoFocus,
     toneClassName,
@@ -44,14 +55,25 @@ export const AmountInput = React.forwardRef<HTMLInputElement, AmountInputProps>(
   },
   ref
 ) {
-  const { symbol: contextSymbol } = useCurrency();
+  const { symbol: contextSymbol, currency: contextCurrency } = useCurrency();
   const activeSymbol = currencySymbol || contextSymbol || "$";
   const autoId = React.useId();
   const inputId = id ?? autoId;
+  const errorId = `${inputId}-error`;
+  const isInvalid = invalid ?? !!error;
+
+  let exponent = 2;
+  try {
+    exponent = currencyExponent(currencyProp || contextCurrency || "GBP");
+  } catch {
+    /* unknown code — keep 2 decimals */
+  }
+  const placeholder = placeholderProp ?? (exponent > 0 ? `0.${"0".repeat(exponent)}` : "0");
 
   const handleQuickAdd = (addAmount: number) => {
     const current = Number(value) || 0;
-    const nextVal = Math.round((current + addAmount) * 100) / 100;
+    const factor = 10 ** exponent;
+    const nextVal = Math.round((current + addAmount) * factor) / factor;
     onChange(nextVal);
   };
 
@@ -75,7 +97,8 @@ export const AmountInput = React.forwardRef<HTMLInputElement, AmountInputProps>(
         className={cn(
           "relative flex items-center",
           isXl &&
-            "justify-center rounded-2xl border border-line bg-surface-2/60 px-4 py-4 transition-[border-color,box-shadow] focus-within:border-accent focus-within:ring-4 focus-within:ring-accent/15"
+            "justify-center rounded-2xl border border-line bg-surface-2/60 px-4 py-4 transition-[border-color,box-shadow] focus-within:border-accent focus-within:ring-4 focus-within:ring-accent/15",
+          isXl && isInvalid && "border-negative focus-within:border-negative focus-within:ring-negative/15"
         )}
       >
         <span
@@ -90,18 +113,15 @@ export const AmountInput = React.forwardRef<HTMLInputElement, AmountInputProps>(
         <input
           ref={ref}
           id={inputId}
-          type="number"
-          step="0.01"
+          type="text"
           inputMode="decimal"
-          min={min}
+          autoComplete="off"
           value={formattedDisplay}
           placeholder={placeholder}
-          required={required}
           autoFocus={autoFocus}
-          onChange={(e) => {
-            const val = e.target.value;
-            onChange(val === "" ? "" : Number(val));
-          }}
+          aria-invalid={isInvalid}
+          aria-describedby={error ? errorId : undefined}
+          onChange={(e) => onChange(e.target.value)}
           onFocus={(e) => e.target.select()}
           onKeyDown={onKeyDown}
           aria-label={ariaLabel || label || "Amount"}
@@ -109,7 +129,7 @@ export const AmountInput = React.forwardRef<HTMLInputElement, AmountInputProps>(
             "num w-full text-fg placeholder:text-fg-3 focus:outline-none disabled:cursor-not-allowed disabled:opacity-50 [appearance:textfield] [&::-webkit-inner-spin-button]:appearance-none [&::-webkit-outer-spin-button]:appearance-none",
             isXl
               ? "w-auto min-w-0 max-w-[12ch] bg-transparent text-center text-[40px] font-semibold leading-none tracking-tight"
-              : "rounded-xl border border-line bg-surface pr-3.5 font-medium shadow-card transition-[border-color,box-shadow] hover:border-line-strong focus:border-accent focus:ring-4 focus:ring-accent/15",
+              : "rounded-xl border border-line bg-surface pr-3.5 font-medium shadow-card transition-[border-color,box-shadow] hover:border-line-strong focus:border-accent focus:ring-4 focus:ring-accent/15 aria-[invalid=true]:border-negative aria-[invalid=true]:focus:ring-negative/15",
             size === "xs" && "h-8 pl-6 pr-2 text-xs",
             size === "sm" && "h-9 pl-7 text-sm",
             size === "md" && "h-10 pl-8 text-sm",
@@ -120,6 +140,12 @@ export const AmountInput = React.forwardRef<HTMLInputElement, AmountInputProps>(
           style={isXl ? { width: `${Math.max(4, formattedDisplay.length || placeholder.length) + 0.5}ch` } : undefined}
         />
       </div>
+
+      {error ? (
+        <p id={errorId} className={cn("text-xs text-negative", isXl && "text-center")}>
+          {error}
+        </p>
+      ) : null}
 
       {quickPills && (
         <div className="flex flex-wrap items-center gap-1.5 pt-1">

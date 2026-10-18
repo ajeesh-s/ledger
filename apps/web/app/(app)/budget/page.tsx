@@ -18,6 +18,8 @@ import {
 import { fetchApi } from "@/lib/api";
 import { toast } from "@/lib/toast";
 import { useCurrency } from "@/lib/currency-context";
+import { majorToMinor, minorToMajor } from "@ledger/core";
+import { checkAmount, focusFirstError } from "@/lib/validation";
 import { useLedgerRefresh } from "@/lib/use-ledger-refresh";
 import { cn } from "@/lib/utils";
 import { CategoryAvatar } from "@/components/CategoryAvatar";
@@ -91,6 +93,20 @@ export default function BudgetPage() {
   const [spentMap, setSpentMap] = useState<Record<string, number>>({});
   const [safeToSpendData, setSafeToSpendData] = useState<any | null>(null);
   const [filter, setFilter] = useState<Filter>("all");
+  // Raw text typed into each envelope, so invalid input stays visible with its message.
+  const [drafts, setDrafts] = useState<Record<string, string>>({});
+  const currency = safeToSpendData?.currency || userCurrency || "GBP";
+  const rowErrors = useMemo(() => {
+    const out: Record<string, string | undefined> = {};
+    for (const [id, text] of Object.entries(drafts)) {
+      const check = checkAmount(text, currency, { allowZero: true, optional: true });
+      if (!check.ok) out[id] = check.error;
+    }
+    return out;
+  }, [drafts, currency]);
+  const errorCount = Object.values(rowErrors).filter(Boolean).length;
+  const userCurrencyRef = useRef(userCurrency);
+  userCurrencyRef.current = userCurrency;
 
   const dirty = useMemo(() => {
     const ids = new Set([...Object.keys(allocationsMap), ...Object.keys(savedMap)]);
@@ -115,6 +131,7 @@ export default function BudgetPage() {
       ]);
 
       const curPeriod = periodRes.data;
+      let cur = userCurrencyRef.current || "GBP";
       setPeriod(curPeriod);
       const rawExpense = (catRes.data ?? []).filter((c: any) => c.kind === "expense");
 
@@ -131,6 +148,7 @@ export default function BudgetPage() {
         allocRows = allocRes.data ?? [];
         txRows = txRes.data ?? [];
         setSafeToSpendData(stsRes.data);
+        cur = stsRes.data?.currency || cur;
       }
 
       const referenced = new Set<string>([
@@ -145,10 +163,13 @@ export default function BudgetPage() {
       allocRows.forEach((a: any) => {
         const id = canon(a.categoryId);
         if (map[id] && id !== a.categoryId) return; // keep the canonical row's own value
-        map[id] = { amount: Number(a.amountMinor) / 100, rollover: a.rollover ?? false };
+        map[id] = { amount: minorToMajor(a.amountMinor ?? 0, cur), rollover: a.rollover ?? false };
       });
       setSavedMap(map);
-      if (!dirtyRef.current) setAllocationsMap(map);
+      if (!dirtyRef.current) {
+        setAllocationsMap(map);
+        setDrafts({});
+      }
 
       // Actual spending per expense category in this pay cycle
       const sMap: Record<string, number> = {};
@@ -156,7 +177,7 @@ export default function BudgetPage() {
         const amtMinor = BigInt(tx.amountMinor ?? 0);
         if (amtMinor < 0n && tx.categoryId) {
           const id = canon(tx.categoryId);
-          sMap[id] = (sMap[id] || 0) + Number(-amtMinor) / 100;
+          sMap[id] = (sMap[id] || 0) + minorToMajor(-amtMinor, tx.currency || cur);
         }
       });
       setSpentMap(sMap);
@@ -175,10 +196,13 @@ export default function BudgetPage() {
   useLedgerRefresh(loadBudget);
 
   const setAmount = (catId: string, val: string) => {
-    const num = Math.max(0, Number(val) || 0);
+    setDrafts((prev) => ({ ...prev, [catId]: val }));
+    const check = checkAmount(val, currency, { allowZero: true, optional: true });
+    // Invalid text keeps the last good amount; the row shows the message and Save is blocked.
+    if (!check.ok) return;
     setAllocationsMap((prev) => ({
       ...prev,
-      [catId]: { amount: num, rollover: prev[catId]?.rollover ?? false },
+      [catId]: { amount: check.value.major, rollover: prev[catId]?.rollover ?? false },
     }));
   };
 
@@ -191,6 +215,12 @@ export default function BudgetPage() {
 
   const handleSaveAllocations = async () => {
     if (!period?.id) return;
+    if (errorCount > 0) {
+      setFilter("all");
+      const desktop = window.matchMedia("(min-width: 640px)").matches;
+      focusFirstError(rowErrors, (id) => `alloc-${id}${desktop ? "" : "-m"}`);
+      return;
+    }
     setSaving(true);
     try {
       // The API only accepts UUID category ids; legacy ids would reject the whole request.
@@ -198,7 +228,7 @@ export default function BudgetPage() {
         .filter(([categoryId]) => isUuid(categoryId))
         .map(([categoryId, { amount, rollover }]) => ({
           categoryId,
-          amountMinor: Math.round(amount * 100).toString(),
+          amountMinor: majorToMinor(amount, currency).toString(),
           rollover,
         }));
 
@@ -209,6 +239,7 @@ export default function BudgetPage() {
 
       toast.success("Budget saved", "Your envelopes are up to date.");
       setSavedMap(allocationsMap);
+      setDrafts({});
       dirtyRef.current = false;
       void loadBudget();
     } catch (err: any) {
@@ -236,8 +267,8 @@ export default function BudgetPage() {
       toast.info("Nothing to suggest", "Every envelope with spending already has an amount.");
       return;
     }
-    const income = Number(safeToSpendData?.incomeMinor ?? 0) / 100;
-    const debt = Number(safeToSpendData?.debtReservedMinor ?? 0) / 100;
+    const income = minorToMajor(safeToSpendData?.incomeMinor ?? 0, currency);
+    const debt = minorToMajor(safeToSpendData?.debtReservedMinor ?? 0, currency);
     const alreadyAllocated = categories.reduce((sum, c) => sum + (allocationsMap[c.id]?.amount ?? 0), 0);
     const available = Math.max(0, income - debt - alreadyAllocated);
     const scale = income > 0 && suggestedTotal > available ? available / suggestedTotal : 1;
@@ -249,6 +280,11 @@ export default function BudgetPage() {
         if (scaled <= 0) continue;
         next[id] = { amount: scaled, rollover: prev[id]?.rollover ?? false };
       }
+      return next;
+    });
+    setDrafts((prev) => {
+      const next = { ...prev };
+      for (const id of Object.keys(suggestions)) delete next[id];
       return next;
     });
     toast.success(
@@ -267,15 +303,18 @@ export default function BudgetPage() {
       });
       return next;
     });
+    setDrafts({});
     toast.info("All envelopes set to zero", "Save to keep this change.");
   };
 
-  const discardChanges = () => setAllocationsMap(savedMap);
+  const discardChanges = () => {
+    setAllocationsMap(savedMap);
+    setDrafts({});
+  };
 
   /* ── Derived numbers ───────────────────────────────────────────────── */
 
-  const currency = safeToSpendData?.currency || userCurrency || "GBP";
-  const money = (major: number) => formatMoney(Math.round(major * 100), currency);
+  const money = (major: number) => formatMoney(majorToMinor(major, currency), currency);
 
   const totalAllocated = useMemo(
     () => categories.reduce((sum, c) => sum + (allocationsMap[c.id]?.amount ?? 0), 0),
@@ -284,8 +323,8 @@ export default function BudgetPage() {
   const totalSpent = useMemo(() => Object.values(spentMap).reduce((sum, v) => sum + v, 0), [spentMap]);
   const remainingBalance = totalAllocated - totalSpent;
 
-  const incomeMajor = Number(safeToSpendData?.incomeMinor ?? period?.incomeActualMinor ?? 0) / 100;
-  const debtMajor = Number(safeToSpendData?.debtReservedMinor ?? 0) / 100;
+  const incomeMajor = minorToMajor(safeToSpendData?.incomeMinor ?? period?.incomeActualMinor ?? 0, currency);
+  const debtMajor = minorToMajor(safeToSpendData?.debtReservedMinor ?? 0, currency);
   const leftToAllocate = incomeMajor - debtMajor - totalAllocated;
 
   const rows = useMemo(
@@ -370,7 +409,7 @@ export default function BudgetPage() {
             >
               <RefreshCw className={cn(loading && "animate-spin")} />
             </Button>
-            <Button onClick={handleSaveAllocations} disabled={saving || !dirty}>
+            <Button onClick={handleSaveAllocations} disabled={saving || (!dirty && errorCount === 0)}>
               {saving ? "Saving…" : "Save budget"}
             </Button>
           </>
@@ -614,6 +653,8 @@ export default function BudgetPage() {
                         unbudgeted={r.unbudgeted}
                         rollover={allocationsMap[r.cat.id]?.rollover ?? false}
                         symbolCurrency={currency}
+                        draft={drafts[r.cat.id]}
+                        error={rowErrors[r.cat.id]}
                         money={money}
                         onAmount={(v) => setAmount(r.cat.id, v)}
                         onRollover={(v) => setRollover(r.cat.id, v)}
@@ -628,15 +669,21 @@ export default function BudgetPage() {
       </section>
 
       {/* ── Unsaved changes bar ─────────────────────────────────────── */}
-      {dirty && (
+      {(dirty || errorCount > 0) && (
         <div className="fixed inset-x-4 bottom-[calc(5rem+env(safe-area-inset-bottom))] z-40 mx-auto max-w-xl lg:bottom-6 lg:left-64">
           <div className="flex items-center gap-3 rounded-2xl border border-line bg-surface p-3 pl-4 shadow-overlay">
             <div className="min-w-0 flex-1">
               <p className="text-sm font-medium text-fg">Unsaved changes</p>
-              <p className="num truncate text-xs text-fg-3">
-                {leftToAllocate < 0 ? "Over-allocated by " : "Left to allocate: "}
-                {money(Math.abs(leftToAllocate))}
-              </p>
+              {errorCount > 0 ? (
+                <p className="truncate text-xs text-negative" role="alert">
+                  {errorCount === 1 ? "1 amount needs fixing." : `${errorCount} amounts need fixing.`}
+                </p>
+              ) : (
+                <p className="num truncate text-xs text-fg-3">
+                  {leftToAllocate < 0 ? "Over-allocated by " : "Left to allocate: "}
+                  {money(Math.abs(leftToAllocate))}
+                </p>
+              )}
             </div>
             <Button variant="ghost" size="sm" onClick={discardChanges} disabled={saving}>
               Discard
@@ -660,6 +707,8 @@ function EnvelopeRow({
   unbudgeted,
   rollover,
   symbolCurrency,
+  draft,
+  error,
   money,
   onAmount,
   onRollover,
@@ -672,6 +721,8 @@ function EnvelopeRow({
   unbudgeted: boolean;
   rollover: boolean;
   symbolCurrency: string;
+  draft: string | undefined;
+  error: string | undefined;
   money: (major: number) => string;
   onAmount: (v: string) => void;
   onRollover: (v: boolean) => void;
@@ -741,7 +792,7 @@ function EnvelopeRow({
 
         <div className="hidden items-center gap-4 sm:flex">
           <RolloverToggle cat={cat} rollover={rollover} onRollover={onRollover} />
-          <AmountField id={inputId} cat={cat} symbol={symbol} allocated={allocated} onAmount={onAmount} />
+          <AmountField id={inputId} cat={cat} symbol={symbol} allocated={allocated} draft={draft} error={error} onAmount={onAmount} />
         </div>
       </div>
 
@@ -749,9 +800,15 @@ function EnvelopeRow({
         <ProgressBar {...barProps} />
         <div className="flex items-center justify-between gap-4">
           <RolloverToggle cat={cat} rollover={rollover} onRollover={onRollover} />
-          <AmountField id={`${inputId}-m`} cat={cat} symbol={symbol} allocated={allocated} onAmount={onAmount} />
+          <AmountField id={`${inputId}-m`} cat={cat} symbol={symbol} allocated={allocated} draft={draft} error={error} onAmount={onAmount} />
         </div>
       </div>
+
+      {error && (
+        <p id={`${inputId}-error`} className="mt-2 text-xs text-negative sm:text-right">
+          {error}
+        </p>
+      )}
     </li>
   );
 }
@@ -770,12 +827,16 @@ function AmountField({
   cat,
   symbol,
   allocated,
+  draft,
+  error,
   onAmount,
 }: {
   id: string;
   cat: any;
   symbol: string;
   allocated: number;
+  draft: string | undefined;
+  error: string | undefined;
   onAmount: (v: string) => void;
 }) {
   return (
@@ -786,15 +847,16 @@ function AmountField({
       <span className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-sm text-fg-3">{symbol}</span>
       <input
         id={id}
-        type="number"
+        type="text"
         inputMode="decimal"
-        min={0}
-        step="0.01"
+        autoComplete="off"
         placeholder="0"
-        value={allocated === 0 ? "" : allocated}
+        value={draft ?? (allocated === 0 ? "" : String(allocated))}
+        aria-invalid={!!error}
+        aria-describedby={error ? `alloc-${cat.id}-error` : undefined}
         onFocus={(e) => e.target.select()}
         onChange={(e) => onAmount(e.target.value)}
-        className="num h-10 w-full rounded-xl border border-line bg-surface pl-7 pr-3 text-right text-sm text-fg shadow-card transition-[border-color,box-shadow] placeholder:text-fg-3 hover:border-line-strong focus:border-accent focus:outline-none focus:ring-4 focus:ring-accent/15 [appearance:textfield] [&::-webkit-inner-spin-button]:appearance-none [&::-webkit-outer-spin-button]:appearance-none"
+        className="num h-10 w-full rounded-xl border border-line bg-surface pl-7 pr-3 text-right text-sm text-fg shadow-card transition-[border-color,box-shadow] placeholder:text-fg-3 hover:border-line-strong focus:border-accent focus:outline-none focus:ring-4 focus:ring-accent/15 aria-[invalid=true]:border-negative aria-[invalid=true]:focus:ring-negative/15 [appearance:textfield] [&::-webkit-inner-spin-button]:appearance-none [&::-webkit-outer-spin-button]:appearance-none"
       />
     </div>
   );

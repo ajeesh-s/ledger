@@ -6,17 +6,58 @@ import { db, categories, transactions, userSubscriptions, budgetAllocations, bud
 import { STATIC_DEFAULT_CATEGORIES } from "@ledger/core";
 import { requireAuth, type AuthenticatedRequest } from "../../middleware/auth.js";
 import { z } from "zod";
+import { colourField, iconKeyField, intField, nameField, parseBody, ValidationError } from "./validation.js";
+
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+const KIND_MESSAGE = "Type must be expense or income.";
+
+// "none" / "" are what older clients send for "top level"; treat them as null.
+const parentIdField = z
+  .union([z.string({ invalid_type_error: "Pick a valid parent category." }), z.null()], {
+    errorMap: () => ({ message: "Pick a valid parent category." }),
+  })
+  .transform((v) => (v === null || v.trim() === "" || v === "none" ? null : v.trim()))
+  .optional();
 
 const CreateCategorySchema = z.object({
-  name: z.string().min(1).max(100),
-  kind: z.enum(["income", "expense"]),
-  parentId: z.string().nullable().optional(),
-  iconKey: z.string().default("IconTag"),
-  colour: z.string().default("#1D5E4A"),
-  sortOrder: z.number().int().optional(),
+  name: nameField("a category name"),
+  kind: z.enum(["income", "expense"], { errorMap: () => ({ message: KIND_MESSAGE }) }),
+  parentId: parentIdField,
+  iconKey: iconKeyField.default("IconTag"),
+  colour: colourField.default("#1D5E4A"),
+  sortOrder: intField(-1_000_000, 1_000_000, "Sort order must be a whole number.").optional(),
 });
 
 const UpdateCategorySchema = CreateCategorySchema.partial();
+
+/** An active category the user can see (their own or a system default), or null. */
+async function findVisibleCategory(userId: string, id: string) {
+  if (!UUID_RE.test(id)) return null;
+  const [row] = await db
+    .select()
+    .from(categories)
+    .where(and(eq(categories.id, id), or(eq(categories.userId, userId), isNull(categories.userId))))
+    .limit(1);
+  return row && !row.isArchived ? row : null;
+}
+
+/**
+ * Subcategories are one level deep: the parent must exist, be top-level, have the same kind,
+ * and not be the category itself. Throws a 400 ValidationError otherwise.
+ */
+async function assertValidParent(userId: string, parentId: string | null, kind: string, selfId?: string) {
+  if (!parentId) return;
+  if (selfId && parentId === selfId) throw new ValidationError("A category can't be inside itself.");
+  const parent = await findVisibleCategory(userId, parentId);
+  if (!parent) throw new ValidationError("That parent category doesn't exist.");
+  if (parent.parentId) {
+    throw new ValidationError("Pick a top-level category as the parent. Subcategories can't have their own subcategories.");
+  }
+  if (parent.kind !== kind) {
+    throw new ValidationError(`The parent must be ${kind === "income" ? "an income" : "an expense"} category too.`);
+  }
+}
 
 export async function categoriesRoutes(app: FastifyInstance) {
   app.addHook("preHandler", requireAuth);
@@ -115,7 +156,8 @@ export async function categoriesRoutes(app: FastifyInstance) {
   // POST /v1/categories — Create custom category or subcategory
   app.post("/", async (req, reply) => {
     const authReq = req as AuthenticatedRequest;
-    const body = CreateCategorySchema.parse(req.body);
+    const body = parseBody(CreateCategorySchema, req.body);
+    await assertValidParent(authReq.user.id, body.parentId ?? null, body.kind);
 
     const [newCat] = await db
       .insert(categories)
@@ -143,16 +185,37 @@ export async function categoriesRoutes(app: FastifyInstance) {
   app.patch("/:id", async (req, reply) => {
     const authReq = req as AuthenticatedRequest;
     const { id } = req.params as { id: string };
-    const body = UpdateCategorySchema.parse(req.body);
+    const body = parseBody(UpdateCategorySchema, req.body);
 
     // Check if category exists for this user or as a default base
-    const [existingUserCat] = await db
-      .select()
-      .from(categories)
-      .where(and(eq(categories.id, id), eq(categories.userId, authReq.user.id)))
-      .limit(1);
+    const [existingUserCat] = UUID_RE.test(id)
+      ? await db
+          .select()
+          .from(categories)
+          .where(and(eq(categories.id, id), eq(categories.userId, authReq.user.id)))
+          .limit(1)
+      : [];
 
     if (existingUserCat) {
+      const kind = body.kind ?? existingUserCat.kind;
+      const parentId = body.parentId !== undefined ? body.parentId : existingUserCat.parentId;
+      await assertValidParent(authReq.user.id, parentId, kind, id);
+      if (parentId || kind !== existingUserCat.kind) {
+        // Moving a category that has subcategories would nest them two deep or mix kinds.
+        const [child] = await db
+          .select({ id: categories.id })
+          .from(categories)
+          .where(and(eq(categories.parentId, id), eq(categories.userId, authReq.user.id), eq(categories.isArchived, false)))
+          .limit(1);
+        if (child) {
+          throw new ValidationError(
+            parentId
+              ? "This category has subcategories, so it can't go inside another one."
+              : "This category has subcategories, so its type can't change."
+          );
+        }
+      }
+
       // Direct update of user-owned category
       const [updated] = await db
         .update(categories)
@@ -167,23 +230,31 @@ export async function categoriesRoutes(app: FastifyInstance) {
     }
 
     // Check if it's a default base category
-    const [existingSystemCat] = await db
-      .select()
-      .from(categories)
-      .where(and(eq(categories.id, id), isNull(categories.userId)))
-      .limit(1);
+    const [existingSystemCat] = UUID_RE.test(id)
+      ? await db
+          .select()
+          .from(categories)
+          .where(and(eq(categories.id, id), isNull(categories.userId)))
+          .limit(1)
+      : [];
 
     const staticDefault = STATIC_DEFAULT_CATEGORIES.find((sc) => sc.id === id);
     const baseSource = existingSystemCat || staticDefault;
 
     if (baseSource) {
+      const kind = body.kind ?? baseSource.kind;
+      let parentId = body.parentId !== undefined ? body.parentId : baseSource.parentId;
+      // Static fallback defaults point at non-UUID parent ids that can't be stored; keep those top level.
+      if (body.parentId === undefined && parentId && !UUID_RE.test(parentId)) parentId = null;
+      await assertValidParent(authReq.user.id, parentId, kind, id);
+
       // Fork/create a user-owned category with the user's updated name & subcategory properties!
       const [userCopy] = await db
         .insert(categories)
         .values({
           userId: authReq.user.id,
-          parentId: body.parentId !== undefined ? (body.parentId === "none" ? null : body.parentId) : baseSource.parentId,
-          kind: body.kind ?? baseSource.kind,
+          parentId,
+          kind,
           name: body.name ?? baseSource.name,
           iconKey: body.iconKey ?? baseSource.iconKey,
           colour: body.colour ?? baseSource.colour,

@@ -20,6 +20,18 @@ import { SegmentedControl } from "@/components/ui/kit";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { ArrowDownLeft, ArrowUpRight, Coffee, Utensils, ShoppingCart, Bus, Fuel, Film } from "lucide-react";
 import { useCurrency } from "@/lib/currency-context";
+import { currencyExponent, format, fromMinorUnits, getCurrencyInfo } from "@ledger/core";
+import { checkAmount, checkDate, focusFirstError } from "@/lib/validation";
+
+type Errors = Record<string, string | undefined>;
+const FIELD_IDS: Record<string, string> = {
+  amount: "quicklog-amount",
+  categoryId: "quicklog-category",
+  accountId: "quicklog-account",
+  occurredOn: "quicklog-date",
+  note: "quicklog-note",
+};
+const NOTE_MAX = 500;
 
 interface QuickLogModalProps {
   open: boolean;
@@ -57,10 +69,13 @@ export function QuickLogModal({ open, onOpenChange, onSuccess }: QuickLogModalPr
   const [categoryId, setCategoryId] = useState<string>("");
   const [occurredOn, setOccurredOn] = useState<string>(localToday());
   const [note, setNote] = useState<string>("");
+  const [errors, setErrors] = useState<Errors>({});
+  const clearError = (key: string) => setErrors((prev) => (prev[key] ? { ...prev, [key]: undefined } : prev));
 
   useEffect(() => {
     if (open) {
       setOccurredOn(localToday());
+      setErrors({});
       void loadData();
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -94,6 +109,7 @@ export function QuickLogModal({ open, onOpenChange, onSuccess }: QuickLogModalPr
 
   const changeType = (next: TxType) => {
     setType(next);
+    clearError("categoryId");
     const selected = categories.find((c) => c.id === categoryId);
     if (selected && selected.kind !== next) {
       const fallback = categories.find((c) => c.kind === next && !c.parentId);
@@ -103,8 +119,14 @@ export function QuickLogModal({ open, onOpenChange, onSuccess }: QuickLogModalPr
 
   const handleApplyPreset = (preset: (typeof QUICK_PRESETS)[number]) => {
     setType("expense");
-    setAmount(preset.amount);
+    // Preset amounts are in "cents" currencies; for whole-number currencies (JPY, KRW…) let the user type it.
+    if (presetAmountsFit) setAmount(preset.amount);
+    else {
+      setAmount("");
+      requestAnimationFrame(() => document.getElementById("quicklog-amount")?.focus());
+    }
     setNote(preset.name);
+    setErrors({});
 
     const expenseCats = categories.filter((c) => c.kind === "expense");
     let matchingCat: any;
@@ -119,25 +141,38 @@ export function QuickLogModal({ open, onOpenChange, onSuccess }: QuickLogModalPr
   const numericAmount = Number(amount) || 0;
   // Radix Select can report "" while options are still mounting; fall back to the first account.
   const selectedAccountId = accountId || accounts[0]?.id || "";
+  const selectedAcc = accounts.find((a) => a.id === selectedAccountId);
+  const accCurrency: string = selectedAcc?.currency || userCurrency || "GBP";
+  const accSymbol = getCurrencyInfo(accCurrency).symbol || symbol;
+  const presetAmountsFit = currencyExponent(accCurrency) > 0;
 
   const handleSubmit = async (e?: React.FormEvent) => {
     if (e) e.preventDefault();
     if (submitting) return;
-    if (!numericAmount || numericAmount <= 0) {
-      toast.error("Enter an amount above zero");
-      return;
+
+    const next: Errors = {};
+    const amt = checkAmount(amount, accCurrency);
+    if (!amt.ok) next.amount = amt.error;
+    if (categoryId) {
+      const cat = categories.find((c) => c.id === categoryId);
+      if (cat && cat.kind !== type) {
+        next.categoryId = type === "expense" ? "Pick an expense category." : "Pick an income category.";
+      }
     }
-    if (!selectedAccountId) {
-      toast.error("Choose an account");
+    if (!selectedAccountId || !selectedAcc) next.accountId = "Choose an account.";
+    const date = checkDate(occurredOn);
+    if (!date.ok) next.occurredOn = date.error;
+    if (note.trim().length > NOTE_MAX) next.note = `Keep it under ${NOTE_MAX} characters.`;
+
+    setErrors(next);
+    if (Object.values(next).some(Boolean) || !amt.ok) {
+      focusFirstError(next, (k) => FIELD_IDS[k] ?? k);
       return;
     }
 
     setSubmitting(true);
     try {
-      const selectedAcc = accounts.find((a) => a.id === selectedAccountId);
-      const accCurrency = selectedAcc?.currency || userCurrency || "GBP";
-      const rawVal = type === "expense" ? -Math.abs(numericAmount) : Math.abs(numericAmount);
-      const minor = BigInt(Math.round(rawVal * 100));
+      const minor = type === "expense" ? -amt.value.minor : amt.value.minor;
 
       await fetchApi("/v1/transactions", {
         method: "POST",
@@ -151,10 +186,14 @@ export function QuickLogModal({ open, onOpenChange, onSuccess }: QuickLogModalPr
         }),
       });
 
-      toast.success(`${type === "expense" ? "Expense" : "Income"} saved`, `${symbol}${numericAmount.toFixed(2)}`);
+      toast.success(
+        `${type === "expense" ? "Expense" : "Income"} saved`,
+        format(fromMinorUnits(amt.value.minor, accCurrency))
+      );
       onOpenChange(false);
       setAmount("");
       setNote("");
+      setErrors({});
       if (onSuccess) onSuccess();
       window.dispatchEvent(new CustomEvent("ledger:transaction-logged"));
     } catch (err: any) {
@@ -179,7 +218,7 @@ export function QuickLogModal({ open, onOpenChange, onSuccess }: QuickLogModalPr
           </DialogDescription>
         </DialogHeader>
 
-        <form onSubmit={handleSubmit} className="min-w-0 space-y-4">
+        <form onSubmit={handleSubmit} noValidate className="min-w-0 space-y-4">
           <div className="flex justify-center">
             <SegmentedControl
               value={type}
@@ -193,10 +232,16 @@ export function QuickLogModal({ open, onOpenChange, onSuccess }: QuickLogModalPr
           </div>
 
           <AmountInput
+            id="quicklog-amount"
             size="xl"
             value={amount}
-            onChange={setAmount}
-            currencySymbol={symbol}
+            onChange={(v) => {
+              setAmount(v);
+              clearError("amount");
+            }}
+            currency={accCurrency}
+            currencySymbol={accSymbol}
+            error={errors.amount}
             autoFocus
             aria-label={`${type === "expense" ? "Expense" : "Income"} amount`}
             toneClassName={type === "income" ? "text-positive" : undefined}
@@ -221,31 +266,45 @@ export function QuickLogModal({ open, onOpenChange, onSuccess }: QuickLogModalPr
                   >
                     <Icon className="size-3.5" />
                     {p.name}
-                    <span className="num text-fg-3">
-                      {symbol}
-                      {p.amount.toFixed(2)}
-                    </span>
+                    {presetAmountsFit && (
+                      <span className="num text-fg-3">
+                        {accSymbol}
+                        {p.amount.toFixed(2)}
+                      </span>
+                    )}
                   </button>
                 );
               })}
             </div>
           )}
 
-          <Field label="Category" htmlFor="quicklog-category">
+          <Field label="Category" htmlFor="quicklog-category" error={errors.categoryId}>
             <CategorySelect
+              invalid={!!errors.categoryId}
               id="quicklog-category"
               categories={categories}
               value={categoryId}
-              onChange={setCategoryId}
+              onChange={(v) => {
+                setCategoryId(v);
+                clearError("categoryId");
+              }}
               kindFilter={type}
               placeholder={`Choose ${type === "expense" ? "an expense" : "an income"} category`}
             />
           </Field>
 
           <div className="grid grid-cols-2 gap-3">
-            <Field label="Account" htmlFor="quicklog-account">
-              <Select value={selectedAccountId} onValueChange={(v) => v && setAccountId(v)}>
-                <SelectTrigger id="quicklog-account">
+            <Field label="Account" htmlFor="quicklog-account" error={errors.accountId}>
+              <Select
+                value={selectedAccountId}
+                onValueChange={(v) => {
+                  if (!v) return;
+                  setAccountId(v);
+                  clearError("accountId");
+                  clearError("amount");
+                }}
+              >
+                <SelectTrigger id="quicklog-account" aria-invalid={!!errors.accountId}>
                   <SelectValue placeholder="Choose account" />
                 </SelectTrigger>
                 <SelectContent>
@@ -259,24 +318,32 @@ export function QuickLogModal({ open, onOpenChange, onSuccess }: QuickLogModalPr
               </Select>
             </Field>
 
-            <Field label="Date" htmlFor="quicklog-date">
+            <Field label="Date" htmlFor="quicklog-date" error={errors.occurredOn}>
               <Input
                 id="quicklog-date"
                 type="date"
                 value={occurredOn}
-                onChange={(e) => setOccurredOn(e.target.value)}
-                required
+                aria-invalid={!!errors.occurredOn}
+                onChange={(e) => {
+                  setOccurredOn(e.target.value);
+                  clearError("occurredOn");
+                }}
               />
             </Field>
           </div>
 
-          <Field label="Note" htmlFor="quicklog-note">
+          <Field label="Note" htmlFor="quicklog-note" error={errors.note}>
             <Input
               id="quicklog-note"
               type="text"
               placeholder={type === "expense" ? "e.g. Tesco, Netflix" : "e.g. Salary"}
               value={note}
-              onChange={(e) => setNote(e.target.value)}
+              maxLength={NOTE_MAX}
+              aria-invalid={!!errors.note}
+              onChange={(e) => {
+                setNote(e.target.value);
+                clearError("note");
+              }}
             />
           </Field>
 

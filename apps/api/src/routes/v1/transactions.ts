@@ -5,26 +5,27 @@ import type { FastifyInstance } from "fastify";
 import { db, transactions, idempotencyKeys, eq, and, gte, lte, desc, sql, ledgerAccounts } from "@ledger/db";
 import { requireAuth, type AuthenticatedRequest } from "../../middleware/auth.js";
 import { z } from "zod";
+import { currencyField, dateField, minorField, noteField, parseBody, uuidField } from "./validation.js";
 
 const TransactionQuerySchema = z.object({
-  accountId: z.string().uuid().optional(),
-  categoryId: z.string().uuid().optional(),
-  startDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional(),
-  endDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional(),
-  search: z.string().optional(),
+  accountId: uuidField("account").optional(),
+  categoryId: uuidField("category").optional(),
+  startDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/, "Use a valid start date (YYYY-MM-DD).").optional(),
+  endDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/, "Use a valid end date (YYYY-MM-DD).").optional(),
+  search: z.string().max(200, "Keep the search under 200 characters.").optional(),
   limit: z.coerce.number().int().min(1).max(5000).default(50),
   offset: z.coerce.number().int().min(0).default(0),
 });
 
 const CreateTransactionSchema = z.object({
-  clientId: z.string().uuid().optional(),
-  accountId: z.string().uuid(),
-  categoryId: z.string().uuid().nullable().optional(),
-  amountMinor: z.coerce.bigint(),
-  currency: z.string().length(3).optional(),
-  occurredOn: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
-  note: z.string().max(500).nullable().optional(),
-  idempotencyKey: z.string().optional(),
+  clientId: z.string().uuid("Client id must be a UUID.").optional(),
+  accountId: uuidField("account"),
+  categoryId: uuidField("category").nullable().optional(),
+  amountMinor: minorField("amount", "nonzero"),
+  currency: currencyField().optional(),
+  occurredOn: dateField("date"),
+  note: noteField(500),
+  idempotencyKey: z.string().max(200, "Idempotency key is too long.").optional(),
 });
 
 const UpdateTransactionSchema = CreateTransactionSchema.partial();
@@ -47,7 +48,7 @@ export async function transactionsRoutes(app: FastifyInstance) {
   // GET /v1/transactions — List user transactions with filters & pagination
   app.get("/", async (req) => {
     const authReq = req as AuthenticatedRequest;
-    const query = TransactionQuerySchema.parse(req.query);
+    const query = parseBody(TransactionQuerySchema, req.query);
 
     const conditions = [eq(transactions.userId, authReq.user.id)];
 
@@ -97,7 +98,7 @@ export async function transactionsRoutes(app: FastifyInstance) {
   app.post("/", async (req, reply) => {
     const authReq = req as AuthenticatedRequest;
     const headerIdempotencyKey = req.headers["x-idempotency-key"] as string | undefined;
-    const body = CreateTransactionSchema.parse(req.body);
+    const body = parseBody(CreateTransactionSchema, req.body);
     const key = headerIdempotencyKey || body.idempotencyKey;
 
     if (!(await ownsAccount(authReq.user.id, body.accountId))) {
@@ -166,7 +167,7 @@ export async function transactionsRoutes(app: FastifyInstance) {
   app.patch("/:id", async (req, reply) => {
     const authReq = req as AuthenticatedRequest;
     const { id } = req.params as { id: string };
-    const body = UpdateTransactionSchema.parse(req.body);
+    const body = parseBody(UpdateTransactionSchema, req.body);
 
     if (body.accountId && !(await ownsAccount(authReq.user.id, body.accountId))) {
       return reply.status(404).send(ACCOUNT_NOT_FOUND);

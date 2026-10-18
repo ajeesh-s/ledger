@@ -5,15 +5,16 @@ import type { FastifyInstance } from "fastify";
 import { db, ledgerAccounts, eq, and, desc } from "@ledger/db";
 import { requireAuth, type AuthenticatedRequest } from "../../middleware/auth.js";
 import { z } from "zod";
+import { currencyField, intField, nameField, parseBody } from "./validation.js";
 
 const CreateAccountSchema = z.object({
-  name: z.string().min(1).max(100),
-  currency: z.string().length(3).optional(),
-  sortOrder: z.number().int().optional(),
+  name: nameField("an account name"),
+  currency: currencyField().optional(),
+  sortOrder: intField(-1_000_000, 1_000_000, "Sort order must be a whole number.").optional(),
 });
 
 const UpdateAccountSchema = CreateAccountSchema.partial().extend({
-  isArchived: z.boolean().optional(),
+  isArchived: z.boolean({ invalid_type_error: "Archived must be true or false." }).optional(),
 });
 
 export async function accountsRoutes(app: FastifyInstance) {
@@ -39,7 +40,7 @@ export async function accountsRoutes(app: FastifyInstance) {
   // POST /v1/accounts — Create account label (inherits single baseCurrency)
   app.post("/", async (req, reply) => {
     const authReq = req as AuthenticatedRequest;
-    const body = CreateAccountSchema.parse(req.body);
+    const body = parseBody(CreateAccountSchema, req.body);
     const accountCurrency = (body.currency || authReq.user.baseCurrency || "USD").toUpperCase();
 
     const [newAccount] = await db
@@ -59,7 +60,7 @@ export async function accountsRoutes(app: FastifyInstance) {
   app.patch("/:id", async (req, reply) => {
     const authReq = req as AuthenticatedRequest;
     const { id } = req.params as { id: string };
-    const body = UpdateAccountSchema.parse(req.body);
+    const body = parseBody(UpdateAccountSchema, req.body);
 
     const [updated] = await db
       .update(ledgerAccounts)

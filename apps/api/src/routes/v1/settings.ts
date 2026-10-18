@@ -4,14 +4,17 @@ import type { FastifyInstance } from "fastify";
 import { db, users, eq } from "@ledger/db";
 import { requireAuth, type AuthenticatedRequest } from "../../middleware/auth.js";
 import { z } from "zod";
+import { currencyField, intField, minorField, parseBody } from "./validation.js";
+
+const PAYDAY_MESSAGE = "Payday must be a whole number from 1 to 28.";
 
 const UpdateSettingsSchema = z.object({
-  currency: z.string().optional(),
-  baseCurrency: z.string().optional(),
-  paydayStartDay: z.number().int().min(1).max(28).optional(),
-  paydayAnchorDay: z.number().int().min(1).max(28).optional(),
-  baselineIncomeMinor: z.coerce.bigint().optional(),
-  locale: z.string().optional(),
+  currency: currencyField({ known: true }).optional(),
+  baseCurrency: currencyField({ known: true }).optional(),
+  paydayStartDay: intField(1, 28, PAYDAY_MESSAGE).optional(),
+  paydayAnchorDay: intField(1, 28, PAYDAY_MESSAGE).optional(),
+  baselineIncomeMinor: minorField("usual monthly income", "nonnegative").optional(),
+  locale: z.string().trim().max(35, "Locale is too long.").optional(),
 });
 
 export async function settingsRoutes(app: FastifyInstance) {
@@ -49,7 +52,7 @@ export async function settingsRoutes(app: FastifyInstance) {
   // PATCH /v1/settings — Update user settings (currency, payday start day, etc)
   app.patch("/", async (req, reply) => {
     const authReq = req as AuthenticatedRequest;
-    const body = UpdateSettingsSchema.parse(req.body);
+    const body = parseBody(UpdateSettingsSchema, req.body);
 
     const updatePayload: Record<string, any> = {};
 

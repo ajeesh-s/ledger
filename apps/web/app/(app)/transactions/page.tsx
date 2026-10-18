@@ -2,11 +2,12 @@
 
 import { useEffect, useState, useMemo, useCallback, useRef } from "react";
 import { fetchApi } from "@/lib/api";
-import { format, fromMinorUnits } from "@ledger/core";
+import { currencyExponent, format, fromMinorUnits, getCurrencyInfo, minorToMajor } from "@ledger/core";
 import { toast } from "@/lib/toast";
 import { cn } from "@/lib/utils";
 import { useCurrency } from "@/lib/currency-context";
 import { useLedgerRefresh } from "@/lib/use-ledger-refresh";
+import { checkAmount, checkDate, focusFirstError } from "@/lib/validation";
 import { CategoryAvatar } from "@/components/CategoryAvatar";
 import { CategorySelect, dedupeCategories } from "@/components/CategorySelect";
 import { AmountInput } from "@/components/AmountInput";
@@ -41,6 +42,66 @@ import {
 } from "lucide-react";
 
 /* ── Helpers ───────────────────────────────────────────────────────────── */
+
+type Errors = Record<string, string | undefined>;
+const NOTE_MAX = 500;
+/** Error key → input id suffix; forms use ids like `tx-create-amount`, `tx-quick-date`, `tx-edit-note`. */
+const CREATE_IDS: Record<string, string> = {
+  amount: "amount",
+  categoryId: "category",
+  accountId: "account",
+  occurredOn: "date",
+  note: "note",
+};
+const QUICK_LABELS: Record<string, string> = {
+  amount: "Amount",
+  categoryId: "Category",
+  accountId: "Account",
+  occurredOn: "Date",
+  note: "Note",
+};
+const hasErrors = (e: Errors) => Object.values(e).some(Boolean);
+/** Removes one key's error (used when the user edits that field). */
+const without = (key: string) => (prev: Errors) => (prev[key] ? { ...prev, [key]: undefined } : prev);
+
+/** Shared checks for a transaction form. Returns the errors and, when valid, the signed-later minor amount. */
+function checkTransaction(input: {
+  amount: number | string;
+  currency: string;
+  accountId: string;
+  accountExists: boolean;
+  category: { kind: string } | undefined;
+  kind: Kind;
+  occurredOn: string;
+  note: string;
+}) {
+  const errors: Errors = {};
+  const amt = checkAmount(input.amount, input.currency);
+  if (!amt.ok) errors.amount = amt.error;
+  if (input.category && input.category.kind !== input.kind) {
+    errors.categoryId = input.kind === "expense" ? "Pick an expense category." : "Pick an income category.";
+  }
+  if (!input.accountId || !input.accountExists) errors.accountId = "Choose an account.";
+  const date = checkDate(input.occurredOn);
+  if (!date.ok) errors.occurredOn = date.error;
+  if (input.note.trim().length > NOTE_MAX) errors.note = `Keep it under ${NOTE_MAX} characters.`;
+  return { errors, minor: amt.ok ? amt.value.minor : null };
+}
+
+/** Error for one side of the custom date filter (empty is allowed — it leaves that side open). */
+function rangeErrors(start: string, end: string): { start?: string; end?: string } {
+  const out: { start?: string; end?: string } = {};
+  if (start) {
+    const s = checkDate(start);
+    if (!s.ok) out.start = s.error;
+  }
+  if (end) {
+    const e = checkDate(end);
+    if (!e.ok) out.end = e.error;
+  }
+  if (start && end && !out.start && !out.end && end < start) out.end = "The end date must be on or after the start date.";
+  return out;
+}
 
 /** YYYY-MM-DD in the user's local timezone (toISOString() shifts to UTC and can be off by a day). */
 const isoDate = (d: Date) =>
@@ -141,7 +202,7 @@ const isTyping = () => {
 /* ── Page ──────────────────────────────────────────────────────────────── */
 
 export default function TransactionsPage() {
-  const { currency: userCurrency, symbol } = useCurrency();
+  const { currency: userCurrency } = useCurrency();
   const [loading, setLoading] = useState(true);
   const [transactions, setTransactions] = useState<any[]>([]);
   const [serverTotal, setServerTotal] = useState(0);
@@ -158,6 +219,14 @@ export default function TransactionsPage() {
   const [datePreset, setDatePreset] = useState<DatePreset>("all");
   const [startDate, setStartDate] = useState<string>("");
   const [endDate, setEndDate] = useState<string>("");
+  // The custom range only reaches the API once both sides are valid and in order.
+  const [appliedRange, setAppliedRange] = useState<{ start: string; end: string }>({ start: "", end: "" });
+  const customRangeErrors = useMemo(() => rangeErrors(startDate, endDate), [startDate, endDate]);
+  useEffect(() => {
+    if (!customRangeErrors.start && !customRangeErrors.end) {
+      setAppliedRange((prev) => (prev.start === startDate && prev.end === endDate ? prev : { start: startDate, end: endDate }));
+    }
+  }, [startDate, endDate, customRangeErrors]);
   const [filtersOpen, setFiltersOpen] = useState(false);
   const searchRef = useRef<HTMLInputElement>(null);
 
@@ -175,6 +244,7 @@ export default function TransactionsPage() {
   const [isRecurring, setIsRecurring] = useState(false);
   const [frequency, setFrequency] = useState<string>("monthly");
   const [saving, setSaving] = useState(false);
+  const [createErrors, setCreateErrors] = useState<Errors>({});
 
   // Edit dialog
   const [editingTx, setEditingTx] = useState<any | null>(null);
@@ -184,6 +254,7 @@ export default function TransactionsPage() {
   const [editAccountId, setEditAccountId] = useState<string>("");
   const [editAmount, setEditAmount] = useState<number | string>(0);
   const [editSaving, setEditSaving] = useState(false);
+  const [editErrors, setEditErrors] = useState<Errors>({});
 
   // Inline quick add
   const [quickKind, setQuickKind] = useState<Kind>("expense");
@@ -193,6 +264,7 @@ export default function TransactionsPage() {
   const [quickAccountId, setQuickAccountId] = useState<string>("");
   const [quickAmount, setQuickAmount] = useState<number | string>("");
   const [quickLoading, setQuickLoading] = useState(false);
+  const [quickErrors, setQuickErrors] = useState<Errors>({});
 
   // Budget envelope health
   const [budgetAllocationsMap, setBudgetAllocationsMap] = useState<Record<string, bigint>>({});
@@ -233,8 +305,8 @@ export default function TransactionsPage() {
         setCategorySpentMap(spentMap);
       }
 
-      let effectiveStart = startDate;
-      let effectiveEnd = endDate;
+      let effectiveStart = appliedRange.start;
+      let effectiveEnd = appliedRange.end;
       if (datePreset !== "custom" && datePreset !== "all") {
         const computed = getPresetDates(datePreset, period);
         effectiveStart = computed.start;
@@ -268,7 +340,7 @@ export default function TransactionsPage() {
     } finally {
       setLoading(false);
     }
-  }, [appliedSearch, filterAccount, filterCategory, filterKind, datePreset, startDate, endDate]);
+  }, [appliedSearch, filterAccount, filterCategory, filterKind, datePreset, appliedRange]);
 
   useEffect(() => {
     setVisibleCount(PAGE_SIZE);
@@ -409,8 +481,8 @@ export default function TransactionsPage() {
       const acc = accountMap.get(tx.accountId)?.name || "Unknown account";
       const minor = BigInt(tx.amountMinor);
       const cur = tx.currency || userCurrency || "GBP";
-      // Plain signed decimal (no symbols / grouping) so spreadsheets parse it. The app stores 2-dp minor units.
-      const amount = (Number(minor) / 100).toFixed(2);
+      // Plain signed decimal (no symbols / grouping) so spreadsheets parse it, using the currency's real decimals.
+      const amount = minorToMajor(minor, cur).toFixed(currencyExponent(cur));
 
       return [
         tx.id,
@@ -456,6 +528,7 @@ export default function TransactionsPage() {
     setNote("");
     setIsRecurring(false);
     setFrequency("monthly");
+    setCreateErrors({});
     setModalOpen(true);
   }, [accounts]);
 
@@ -478,6 +551,7 @@ export default function TransactionsPage() {
 
   const changeCreateKind = (next: Kind) => {
     setKind(next);
+    setCreateErrors(without("categoryId"));
     // Repeating is only for bills (they feed Subscriptions as outgoing charges).
     if (next === "income") setIsRecurring(false);
     if (categoryId) {
@@ -489,21 +563,27 @@ export default function TransactionsPage() {
   const handleSaveTransaction = async (e?: React.FormEvent) => {
     e?.preventDefault();
     if (saving) return;
-    if (!accountId) {
-      toast.error("Choose an account");
-      return;
-    }
-    const numAmount = Number(amount);
-    if (isNaN(numAmount) || numAmount <= 0) {
-      toast.error("Enter an amount above zero");
+
+    const txCurrency: string = accountMap.get(accountId)?.currency || userCurrency || "GBP";
+    const { errors: next, minor } = checkTransaction({
+      amount,
+      currency: txCurrency,
+      accountId,
+      accountExists: accountMap.has(accountId),
+      category: categoryId ? categoryMap.get(categoryId) : undefined,
+      kind,
+      occurredOn,
+      note,
+    });
+    setCreateErrors(next);
+    if (hasErrors(next) || minor === null) {
+      focusFirstError(next, (k) => `tx-create-${CREATE_IDS[k] ?? k}`);
       return;
     }
 
-    const minorUnits = BigInt(Math.round(numAmount * 100));
+    const minorUnits = minor;
     const finalAmountMinor = kind === "expense" ? -minorUnits : minorUnits;
     const clientId = crypto.randomUUID();
-
-    const txCurrency = accountMap.get(accountId)?.currency || userCurrency || "GBP";
 
     setSaving(true);
     try {
@@ -525,7 +605,8 @@ export default function TransactionsPage() {
         await fetchApi("/v1/subscriptions", {
           method: "POST",
           body: JSON.stringify({
-            name: note.trim() || categoryMap.get(categoryId)?.name || "Recurring expense",
+            // Subscription names are capped at 100 characters; a note can be up to 500.
+            name: (note.trim() || categoryMap.get(categoryId)?.name || "Recurring expense").slice(0, 100),
             amountMinor: minorUnits.toString(),
             currency: txCurrency,
             frequency,
@@ -556,19 +637,26 @@ export default function TransactionsPage() {
 
   const handleQuickAdd = async () => {
     if (quickLoading) return;
-    const accId = quickAccountId || accounts[0]?.id;
-    if (!accId) {
-      toast.error("Choose an account");
-      return;
-    }
-    const numAmount = Number(quickAmount);
-    if (isNaN(numAmount) || numAmount <= 0) {
-      toast.error("Enter an amount above zero");
+    const accId: string = quickAccountId || accounts[0]?.id || "";
+    const quickCurrency: string = accountMap.get(accId)?.currency || userCurrency || "GBP";
+    const { errors: next, minor } = checkTransaction({
+      amount: quickAmount,
+      currency: quickCurrency,
+      accountId: accId,
+      accountExists: accountMap.has(accId),
+      category: quickCategoryId ? categoryMap.get(quickCategoryId) : undefined,
+      kind: quickKind,
+      occurredOn: quickOccurredOn,
+      note: quickNote,
+    });
+    setQuickErrors(next);
+    if (hasErrors(next) || minor === null) {
+      focusFirstError(next, (k) => `tx-quick-${CREATE_IDS[k] ?? k}`);
       return;
     }
 
     setQuickLoading(true);
-    const minorUnits = BigInt(Math.round(numAmount * 100));
+    const minorUnits = minor;
     const finalAmountMinor = quickKind === "expense" ? -minorUnits : minorUnits;
     const clientId = crypto.randomUUID();
 
@@ -580,13 +668,13 @@ export default function TransactionsPage() {
           accountId: accId,
           categoryId: quickCategoryId || null,
           amountMinor: finalAmountMinor.toString(),
-          currency: accountMap.get(accId)?.currency || userCurrency || "GBP",
+          currency: quickCurrency,
           occurredOn: quickOccurredOn,
           note: quickNote.trim() || undefined,
         }),
       });
 
-      toast.success("Added", `${quickKind === "income" ? "+" : "−"}${symbol}${numAmount.toFixed(2)}`);
+      toast.success("Added", `${quickKind === "income" ? "+" : "−"}${money(minorUnits, quickCurrency)}`);
       setQuickNote("");
       setQuickAmount("");
       void loadData();
@@ -599,6 +687,7 @@ export default function TransactionsPage() {
 
   const changeQuickKind = (next: Kind) => {
     setQuickKind(next);
+    setQuickErrors(without("categoryId"));
     const selected = categories.find((c) => c.id === quickCategoryId);
     if (selected && selected.kind !== next) setQuickCategoryId("");
   };
@@ -611,21 +700,37 @@ export default function TransactionsPage() {
     setEditNote(tx.note || "");
     setEditCategoryId(tx.categoryId || "");
     setEditAccountId(tx.accountId);
-    setEditAmount((Math.abs(Number(tx.amountMinor)) / 100).toFixed(2));
+    const cur: string = tx.currency || accountMap.get(tx.accountId)?.currency || userCurrency || "GBP";
+    const abs = BigInt(tx.amountMinor) < 0n ? -BigInt(tx.amountMinor) : BigInt(tx.amountMinor);
+    setEditAmount(minorToMajor(abs, cur).toFixed(currencyExponent(cur)));
+    setEditErrors({});
   };
 
   const handleSaveEdit = async (e?: React.FormEvent) => {
     e?.preventDefault();
     const tx = editingTx;
     if (!tx || editSaving) return;
-    const numAmount = Number(editAmount);
-    if (isNaN(numAmount) || numAmount <= 0) {
-      toast.error("Enter an amount above zero");
+
+    const wasIncome = BigInt(tx.amountMinor) > 0n;
+    const editCurrency: string = accountMap.get(editAccountId)?.currency || tx.currency || userCurrency || "GBP";
+    const { errors: next, minor } = checkTransaction({
+      amount: editAmount,
+      currency: editCurrency,
+      accountId: editAccountId,
+      // An archived account isn't in the list, but its own transactions can still be edited.
+      accountExists: accountMap.has(editAccountId) || editAccountId === tx.accountId,
+      category: editCategoryId ? categoryMap.get(editCategoryId) : undefined,
+      kind: wasIncome ? "income" : "expense",
+      occurredOn: editOccurredOn,
+      note: editNote,
+    });
+    setEditErrors(next);
+    if (hasErrors(next) || minor === null) {
+      focusFirstError(next, (k) => `tx-edit-${CREATE_IDS[k] ?? k}`);
       return;
     }
 
-    const wasIncome = BigInt(tx.amountMinor) > 0n;
-    const minorUnits = BigInt(Math.round(numAmount * 100));
+    const minorUnits = minor;
     const finalAmountMinor = wasIncome ? minorUnits : -minorUnits;
 
     setEditSaving(true);
@@ -638,6 +743,7 @@ export default function TransactionsPage() {
           categoryId: editCategoryId || null,
           accountId: editAccountId,
           amountMinor: finalAmountMinor.toString(),
+          currency: editCurrency,
         }),
       });
 
@@ -687,6 +793,7 @@ export default function TransactionsPage() {
   const rangeHint = (() => {
     if (datePreset === "all") return null;
     if (datePreset === "custom") {
+      if (customRangeErrors.start || customRangeErrors.end) return null;
       if (startDate || endDate) return `${shortDate(startDate) || "…"} – ${shortDate(endDate) || "…"}`;
       return "Pick a start and end date";
     }
@@ -820,11 +927,23 @@ export default function TransactionsPage() {
 
           {datePreset === "custom" && (
             <div className="grid grid-cols-2 gap-3 border-t border-line pt-3">
-              <Field label="From" htmlFor="tx-from">
-                <Input id="tx-from" type="date" value={startDate} onChange={(e) => setStartDate(e.target.value)} />
+              <Field label="From" htmlFor="tx-from" error={customRangeErrors.start}>
+                <Input
+                  id="tx-from"
+                  type="date"
+                  value={startDate}
+                  aria-invalid={!!customRangeErrors.start}
+                  onChange={(e) => setStartDate(e.target.value)}
+                />
               </Field>
-              <Field label="To" htmlFor="tx-to">
-                <Input id="tx-to" type="date" value={endDate} onChange={(e) => setEndDate(e.target.value)} />
+              <Field label="To" htmlFor="tx-to" error={customRangeErrors.end}>
+                <Input
+                  id="tx-to"
+                  type="date"
+                  value={endDate}
+                  aria-invalid={!!customRangeErrors.end}
+                  onChange={(e) => setEndDate(e.target.value)}
+                />
               </Field>
             </div>
           )}
@@ -954,6 +1073,7 @@ export default function TransactionsPage() {
             e.preventDefault();
             void handleQuickAdd();
           }}
+          noValidate
           className="space-y-3"
         >
           <div className="flex items-center justify-between gap-3">
@@ -974,21 +1094,48 @@ export default function TransactionsPage() {
           </div>
           <div className="grid grid-cols-2 items-center gap-2 lg:grid-cols-[8.5rem_minmax(0,1fr)_minmax(0,13rem)_minmax(0,10rem)_8rem_auto]">
             <Input
+              id="tx-quick-date"
               type="date"
               aria-label="Date"
               value={quickOccurredOn}
-              onChange={(e) => setQuickOccurredOn(e.target.value)}
+              aria-invalid={!!quickErrors.occurredOn}
+              onChange={(e) => {
+                setQuickOccurredOn(e.target.value);
+                setQuickErrors(without("occurredOn"));
+              }}
             />
-            <Input placeholder="Note" aria-label="Note" value={quickNote} onChange={(e) => setQuickNote(e.target.value)} />
+            <Input
+              id="tx-quick-note"
+              placeholder="Note"
+              aria-label="Note"
+              value={quickNote}
+              maxLength={NOTE_MAX}
+              aria-invalid={!!quickErrors.note}
+              onChange={(e) => {
+                setQuickNote(e.target.value);
+                setQuickErrors(without("note"));
+              }}
+            />
             <CategorySelect
+              id="tx-quick-category"
               categories={categories}
               value={quickCategoryId}
-              onChange={setQuickCategoryId}
+              onChange={(v) => {
+                setQuickCategoryId(v);
+                setQuickErrors(without("categoryId"));
+              }}
               kindFilter={quickKind}
               placeholder="Category"
             />
-            <Select value={quickAccountId || accounts[0]?.id || ""} onValueChange={(v) => v && setQuickAccountId(v)}>
-              <SelectTrigger aria-label="Account">
+            <Select
+              value={quickAccountId || accounts[0]?.id || ""}
+              onValueChange={(v) => {
+                if (!v) return;
+                setQuickAccountId(v);
+                setQuickErrors((prev) => ({ ...prev, accountId: undefined, amount: undefined }));
+              }}
+            >
+              <SelectTrigger id="tx-quick-account" aria-label="Account" aria-invalid={!!quickErrors.accountId}>
                 <SelectValue placeholder="Account" />
               </SelectTrigger>
               <SelectContent>
@@ -1000,8 +1147,15 @@ export default function TransactionsPage() {
               </SelectContent>
             </Select>
             <AmountInput
+              id="tx-quick-amount"
               value={quickAmount}
-              onChange={setQuickAmount}
+              onChange={(v) => {
+                setQuickAmount(v);
+                setQuickErrors(without("amount"));
+              }}
+              currency={accountMap.get(quickAccountId || accounts[0]?.id)?.currency || userCurrency}
+              currencySymbol={getCurrencyInfo(accountMap.get(quickAccountId || accounts[0]?.id)?.currency || userCurrency || "GBP").symbol}
+              invalid={!!quickErrors.amount}
               aria-label="Amount"
               toneClassName={quickKind === "income" ? "text-positive" : undefined}
             />
@@ -1010,6 +1164,19 @@ export default function TransactionsPage() {
               {quickLoading ? "Adding…" : "Add"}
             </Button>
           </div>
+          {hasErrors(quickErrors) && (
+            <ul className="space-y-0.5 text-xs text-negative" aria-live="polite">
+              {(Object.keys(CREATE_IDS) as string[])
+                .filter((k) => quickErrors[k])
+                .map((k) => (
+                  <li key={k}>
+                    <label htmlFor={`tx-quick-${CREATE_IDS[k]}`} className="cursor-pointer">
+                      {QUICK_LABELS[k]}: {quickErrors[k]}
+                    </label>
+                  </li>
+                ))}
+            </ul>
+          )}
         </form>
       </Card>
 
@@ -1161,7 +1328,7 @@ export default function TransactionsPage() {
             <DialogDescription>Log a one-off payment, or make it repeat.</DialogDescription>
           </DialogHeader>
 
-          <form onSubmit={handleSaveTransaction} className="min-w-0 space-y-4">
+          <form onSubmit={handleSaveTransaction} noValidate className="min-w-0 space-y-4">
             <div className="flex justify-center">
               <SegmentedControl
                 value={kind}
@@ -1175,30 +1342,48 @@ export default function TransactionsPage() {
             </div>
 
             <AmountInput
+              id="tx-create-amount"
               size="xl"
               value={amount}
-              onChange={setAmount}
+              onChange={(v) => {
+                setAmount(v);
+                setCreateErrors(without("amount"));
+              }}
+              currency={accountMap.get(accountId)?.currency || userCurrency}
+              currencySymbol={getCurrencyInfo(accountMap.get(accountId)?.currency || userCurrency || "GBP").symbol}
+              error={createErrors.amount}
               autoFocus
               quickPills
               aria-label={`${kind === "expense" ? "Expense" : "Income"} amount`}
               toneClassName={kind === "income" ? "text-positive" : undefined}
             />
 
-            <Field label="Category" htmlFor="tx-create-category">
+            <Field label="Category" htmlFor="tx-create-category" error={createErrors.categoryId}>
               <CategorySelect
+                invalid={!!createErrors.categoryId}
                 id="tx-create-category"
                 categories={categories}
                 value={categoryId}
-                onChange={setCategoryId}
+                onChange={(v) => {
+                  setCategoryId(v);
+                  setCreateErrors(without("categoryId"));
+                }}
                 kindFilter={kind}
                 placeholder={`Choose ${kind === "expense" ? "an expense" : "an income"} category`}
               />
             </Field>
 
             <div className="grid grid-cols-2 gap-3">
-              <Field label="Account" htmlFor="tx-create-account">
-                <Select value={accountId} onValueChange={(v) => v && setAccountId(v)}>
-                  <SelectTrigger id="tx-create-account">
+              <Field label="Account" htmlFor="tx-create-account" error={createErrors.accountId}>
+                <Select
+                  value={accountId}
+                  onValueChange={(v) => {
+                    if (!v) return;
+                    setAccountId(v);
+                    setCreateErrors((prev) => ({ ...prev, accountId: undefined, amount: undefined }));
+                  }}
+                >
+                  <SelectTrigger id="tx-create-account" aria-invalid={!!createErrors.accountId}>
                     <SelectValue placeholder="Choose account" />
                   </SelectTrigger>
                   <SelectContent>
@@ -1210,23 +1395,31 @@ export default function TransactionsPage() {
                   </SelectContent>
                 </Select>
               </Field>
-              <Field label="Date" htmlFor="tx-create-date">
+              <Field label="Date" htmlFor="tx-create-date" error={createErrors.occurredOn}>
                 <Input
                   id="tx-create-date"
                   type="date"
-                  required
                   value={occurredOn}
-                  onChange={(e) => setOccurredOn(e.target.value)}
+                  aria-invalid={!!createErrors.occurredOn}
+                  onChange={(e) => {
+                    setOccurredOn(e.target.value);
+                    setCreateErrors(without("occurredOn"));
+                  }}
                 />
               </Field>
             </div>
 
-            <Field label="Note" htmlFor="tx-create-note">
+            <Field label="Note" htmlFor="tx-create-note" error={createErrors.note}>
               <Input
                 id="tx-create-note"
                 placeholder={kind === "expense" ? "e.g. Groceries, Rent" : "e.g. Salary"}
                 value={note}
-                onChange={(e) => setNote(e.target.value)}
+                maxLength={NOTE_MAX}
+                aria-invalid={!!createErrors.note}
+                onChange={(e) => {
+                  setNote(e.target.value);
+                  setCreateErrors(without("note"));
+                }}
               />
             </Field>
 
@@ -1272,6 +1465,8 @@ export default function TransactionsPage() {
           {editingTx &&
             (() => {
               const editIsIncome = BigInt(editingTx.amountMinor) > 0n;
+              const editCurrencyCode: string =
+                accountMap.get(editAccountId)?.currency || editingTx.currency || userCurrency || "GBP";
               return (
                 <>
                   <DialogHeader>
@@ -1284,30 +1479,48 @@ export default function TransactionsPage() {
                     </DialogDescription>
                   </DialogHeader>
 
-                  <form onSubmit={handleSaveEdit} className="min-w-0 space-y-4">
+                  <form onSubmit={handleSaveEdit} noValidate className="min-w-0 space-y-4">
                     <AmountInput
+                      id="tx-edit-amount"
                       size="xl"
                       value={editAmount}
-                      onChange={setEditAmount}
+                      onChange={(v) => {
+                        setEditAmount(v);
+                        setEditErrors(without("amount"));
+                      }}
+                      currency={editCurrencyCode}
+                      currencySymbol={getCurrencyInfo(editCurrencyCode).symbol}
+                      error={editErrors.amount}
                       aria-label="Amount"
                       toneClassName={editIsIncome ? "text-positive" : undefined}
                     />
 
-                    <Field label="Category" htmlFor="tx-edit-category">
+                    <Field label="Category" htmlFor="tx-edit-category" error={editErrors.categoryId}>
                       <CategorySelect
+                        invalid={!!editErrors.categoryId}
                         id="tx-edit-category"
                         categories={categories}
                         value={editCategoryId}
-                        onChange={setEditCategoryId}
+                        onChange={(v) => {
+                          setEditCategoryId(v);
+                          setEditErrors(without("categoryId"));
+                        }}
                         kindFilter={editIsIncome ? "income" : "expense"}
                         placeholder="Uncategorised"
                       />
                     </Field>
 
                     <div className="grid grid-cols-2 gap-3">
-                      <Field label="Account" htmlFor="tx-edit-account">
-                        <Select value={editAccountId} onValueChange={(v) => v && setEditAccountId(v)}>
-                          <SelectTrigger id="tx-edit-account">
+                      <Field label="Account" htmlFor="tx-edit-account" error={editErrors.accountId}>
+                        <Select
+                          value={editAccountId}
+                          onValueChange={(v) => {
+                            if (!v) return;
+                            setEditAccountId(v);
+                            setEditErrors((prev) => ({ ...prev, accountId: undefined, amount: undefined }));
+                          }}
+                        >
+                          <SelectTrigger id="tx-edit-account" aria-invalid={!!editErrors.accountId}>
                             <SelectValue placeholder="Account" />
                           </SelectTrigger>
                           <SelectContent>
@@ -1319,19 +1532,31 @@ export default function TransactionsPage() {
                           </SelectContent>
                         </Select>
                       </Field>
-                      <Field label="Date" htmlFor="tx-edit-date">
+                      <Field label="Date" htmlFor="tx-edit-date" error={editErrors.occurredOn}>
                         <Input
                           id="tx-edit-date"
                           type="date"
-                          required
                           value={editOccurredOn}
-                          onChange={(e) => setEditOccurredOn(e.target.value)}
+                          aria-invalid={!!editErrors.occurredOn}
+                          onChange={(e) => {
+                            setEditOccurredOn(e.target.value);
+                            setEditErrors(without("occurredOn"));
+                          }}
                         />
                       </Field>
                     </div>
 
-                    <Field label="Note" htmlFor="tx-edit-note">
-                      <Input id="tx-edit-note" value={editNote} onChange={(e) => setEditNote(e.target.value)} />
+                    <Field label="Note" htmlFor="tx-edit-note" error={editErrors.note}>
+                      <Input
+                        id="tx-edit-note"
+                        value={editNote}
+                        maxLength={NOTE_MAX}
+                        aria-invalid={!!editErrors.note}
+                        onChange={(e) => {
+                          setEditNote(e.target.value);
+                          setEditErrors(without("note"));
+                        }}
+                      />
                     </Field>
 
                     <DialogFooter>

@@ -6,24 +6,47 @@ import { db, debts, debtPlans, eq, and, desc } from "@ledger/db";
 import { requireAuth, type AuthenticatedRequest } from "../../middleware/auth.js";
 import { simulatePayoff, toMinorUnits, type DebtInput } from "@ledger/core";
 import { z } from "zod";
+import { currencyField, intField, minorField, nameField, parseBody, uuidField } from "./validation.js";
+
+const aprField = z.preprocess(
+  (v) => (typeof v === "string" && v.trim() !== "" ? Number(v) : v),
+  z
+    .number({ required_error: "Enter the APR.", invalid_type_error: "APR must be a number from 0 to 100." })
+    .finite("APR must be a number from 0 to 100.")
+    .min(0, "APR must be a number from 0 to 100.")
+    .max(100, "APR must be a number from 0 to 100.")
+); // e.g. 18.5 for 18.5%
+
+const debtFields = {
+  name: nameField("a name"),
+  currency: currencyField().default("GBP"),
+  apr: aprField,
+  minPaymentMinor: minorField("minimum payment", "positive"),
+  dueDayOfMonth: intField(1, 31, "Due day must be a whole number from 1 to 31.").nullable().optional(),
+};
 
 const CreateDebtSchema = z.object({
-  name: z.string().min(1).max(100),
-  currency: z.string().length(3).default("GBP"),
-  balanceMinor: z.coerce.bigint(),
-  apr: z.coerce.number().min(0).max(100), // e.g. 18.5 for 18.5%
-  minPaymentMinor: z.coerce.bigint(),
-  dueDayOfMonth: z.number().int().min(1).max(31).nullable().optional(),
+  ...debtFields,
+  balanceMinor: minorField("balance", "positive"),
 });
 
-const UpdateDebtSchema = CreateDebtSchema.partial().extend({
-  isSettled: z.boolean().optional(),
-});
+// A balance of 0 is allowed on update: paying a debt down to zero settles it.
+const UpdateDebtSchema = z
+  .object({
+    ...debtFields,
+    balanceMinor: minorField("balance", "nonnegative"),
+  })
+  .partial()
+  .extend({
+    isSettled: z.boolean({ invalid_type_error: "Settled must be true or false." }).optional(),
+  });
 
 const SavePlanSchema = z.object({
-  strategy: z.enum(["snowball", "avalanche", "custom"]),
-  extraPaymentMinor: z.coerce.bigint(),
-  customOrderIds: z.array(z.string().uuid()).optional(),
+  strategy: z.enum(["snowball", "avalanche", "custom"], {
+    errorMap: () => ({ message: "Strategy must be snowball, avalanche or custom." }),
+  }),
+  extraPaymentMinor: minorField("extra payment", "nonnegative"),
+  customOrderIds: z.array(uuidField("debt")).max(500).optional(),
 });
 
 export async function debtsRoutes(app: FastifyInstance) {
@@ -45,7 +68,7 @@ export async function debtsRoutes(app: FastifyInstance) {
   // POST /v1/debts — Create a new debt obligation
   app.post("/", async (req, reply) => {
     const authReq = req as AuthenticatedRequest;
-    const body = CreateDebtSchema.parse(req.body);
+    const body = parseBody(CreateDebtSchema, req.body);
 
     const [newDebt] = await db
       .insert(debts)
@@ -67,7 +90,7 @@ export async function debtsRoutes(app: FastifyInstance) {
   app.patch("/:id", async (req, reply) => {
     const authReq = req as AuthenticatedRequest;
     const { id } = req.params as { id: string };
-    const body = UpdateDebtSchema.parse(req.body);
+    const body = parseBody(UpdateDebtSchema, req.body);
 
     // A balance paid down to zero marks the debt as settled (unless the caller says otherwise);
     // raising the balance again re-opens it.
@@ -127,7 +150,7 @@ export async function debtsRoutes(app: FastifyInstance) {
   // PUT /v1/debts/plan — Save payoff plan strategy & extra payment
   app.put("/plan", async (req) => {
     const authReq = req as AuthenticatedRequest;
-    const body = SavePlanSchema.parse(req.body);
+    const body = parseBody(SavePlanSchema, req.body);
 
     const [existing] = await db
       .select()

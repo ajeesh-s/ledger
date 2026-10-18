@@ -13,8 +13,11 @@ import { Switch } from "@/components/ui/switch";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { EmptyState, IconTile, PageHeader, SectionHeader, Skeleton, StatCard } from "@/components/ui/kit";
 import { CategoryAvatar } from "@/components/CategoryAvatar";
+import { CategorySelect, dedupeCategories } from "@/components/CategorySelect";
 import { CalendarClock, CalendarDays, CheckCircle2, Pencil, Plus, Repeat, Trash2, Wallet } from "lucide-react";
 import { useCurrency } from "@/lib/currency-context";
+import { currencyExponent } from "@ledger/core";
+import { checkAmount, checkDate, checkInt, checkName, focusFirstError, toAmountInput } from "@/lib/validation";
 
 type Frequency = "monthly" | "yearly" | "weekly";
 
@@ -105,6 +108,10 @@ export default function SubscriptionsPage() {
   const [formBillingDay, setFormBillingDay] = useState<number | string>(1);
   const [formCategory, setFormCategory] = useState<string>("");
   const [formNextDate, setFormNextDate] = useState<string>("");
+  const [errors, setErrors] = useState<Record<string, string | undefined>>({});
+  const clearError = (key: string) => setErrors((prev) => (prev[key] ? { ...prev, [key]: undefined } : prev));
+  // Edits keep the subscription's own currency; new ones use the base currency.
+  const formCurrency = editingItem?.currency || userCurrency || "GBP";
 
   const loadSubscriptions = useCallback(async () => {
     setLoading(true);
@@ -135,56 +142,64 @@ export default function SubscriptionsPage() {
     setFormBillingDay(new Date().getDate());
     setFormCategory("");
     setFormNextDate(toYmd(new Date()));
+    setErrors({});
     setModalOpened(true);
   };
 
   const openEditModal = (sub: any) => {
     setEditingItem(sub);
     setFormName(sub.name);
-    setFormAmount(Number(sub.amountMinor) / 100);
+    setFormAmount(toAmountInput(sub.amountMinor, sub.currency || userCurrency || "GBP"));
     setFormFrequency(sub.frequency);
     setFormBillingDay(sub.billingDay ?? 1);
     setFormCategory(sub.categoryId ?? "");
     const next = nextChargeDate(sub);
     setFormNextDate(next ? toYmd(next) : toYmd(new Date()));
+    setErrors({});
     setModalOpened(true);
   };
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!formName.trim()) return;
+    const name = checkName(formName, { label: "a name" });
+    const amount = checkAmount(formAmount, formCurrency);
+    const day = formFrequency === "monthly" ? checkInt(formBillingDay, 1, 31, "Enter a day from 1 to 31.") : null;
+    const date = formFrequency === "monthly" ? null : checkDate(formNextDate, { label: "the next charge date" });
+    const nextErrors: Record<string, string | undefined> = {
+      name: name.ok ? undefined : name.error,
+      amount: amount.ok ? undefined : amount.error,
+      day: day && !day.ok ? day.error : undefined,
+      next: date && !date.ok ? date.error : undefined,
+    };
+    setErrors(nextErrors);
+    if (!name.ok || !amount.ok || (day && !day.ok) || (date && !date.ok)) {
+      focusFirstError(nextErrors, (k) => `sub-${k}`);
+      return;
+    }
 
     setSaving(true);
     try {
-      const amountNum = Number(formAmount);
-      if (!Number.isFinite(amountNum) || amountNum <= 0) {
-        toast.error("Enter an amount", "The amount must be more than zero.");
-        return;
-      }
-      const amountMinor = Math.round(amountNum * 100).toString();
+      const amountMinor = amount.value.minor.toString();
       const categoryId = formCategory || null;
       // Monthly bills use a day of the month; weekly and yearly ones use the next charge date.
-      let billingDay = Math.min(31, Math.max(1, Number(formBillingDay) || 1));
-      let nextBillingDate: string | null = null;
-      if (formFrequency === "monthly") {
+      let billingDay: number;
+      let nextBillingDate: string;
+      if (day?.ok) {
+        billingDay = day.value;
         const today = startOfDay(new Date());
         let d = clampDay(today.getFullYear(), today.getMonth(), billingDay);
         if (d < today) d = clampDay(today.getFullYear(), today.getMonth() + 1, billingDay);
         nextBillingDate = toYmd(d);
       } else {
-        if (!/^\d{4}-\d{2}-\d{2}$/.test(formNextDate)) {
-          toast.error("Pick the next charge date");
-          return;
-        }
-        nextBillingDate = formNextDate;
-        billingDay = parseYmd(formNextDate).getDate();
+        nextBillingDate = date!.ok ? date!.value : formNextDate;
+        billingDay = parseYmd(nextBillingDate).getDate();
       }
 
       if (editingItem) {
         await fetchApi(`/v1/subscriptions/${editingItem.id}`, {
           method: "PATCH",
           body: JSON.stringify({
-            name: formName,
+            name: name.value,
             amountMinor,
             frequency: formFrequency,
             billingDay,
@@ -192,14 +207,14 @@ export default function SubscriptionsPage() {
             nextBillingDate,
           }),
         });
-        toast.success("Subscription updated", `Updated ${formName}`);
+        toast.success("Subscription updated", `Updated ${name.value}`);
       } else {
         await fetchApi("/v1/subscriptions", {
           method: "POST",
           body: JSON.stringify({
-            name: formName,
+            name: name.value,
             amountMinor,
-            currency: userCurrency || "GBP",
+            currency: formCurrency,
             frequency: formFrequency,
             billingDay,
             categoryId,
@@ -207,7 +222,7 @@ export default function SubscriptionsPage() {
             autoLog: true,
           }),
         });
-        toast.success("Subscription added", `Added ${formName}`);
+        toast.success("Subscription added", `Added ${name.value}`);
       }
 
       setModalOpened(false);
@@ -286,8 +301,9 @@ export default function SubscriptionsPage() {
   };
 
   const categoryById = useMemo(() => new Map(categories.map((c) => [c.id, c])), [categories]);
+  // Same grouped, searchable, de-duplicated picker as Transactions and Quick Log (expense categories only).
   const expenseCategories = useMemo(
-    () => categories.filter((c) => c.kind !== "income" && !c.isArchived).sort((a, b) => String(a.name).localeCompare(String(b.name))),
+    () => dedupeCategories(categories).filter((c) => c.kind === "expense" && !c.isArchived),
     [categories]
   );
 
@@ -471,39 +487,74 @@ export default function SubscriptionsPage() {
             <DialogDescription>A bill or membership that charges you on a regular schedule.</DialogDescription>
           </DialogHeader>
 
-          <form onSubmit={handleSubmit} className="space-y-4">
-            <Field label="Name" htmlFor="sub-name">
+          <form onSubmit={handleSubmit} noValidate className="space-y-4">
+            <Field label="Name" htmlFor="sub-name" error={errors.name}>
               <Input
                 id="sub-name"
                 placeholder="e.g. Netflix, gym, phone"
                 value={formName}
-                onChange={(e) => setFormName(e.target.value)}
-                required
+                maxLength={100}
+                aria-invalid={!!errors.name}
+                onChange={(e) => {
+                  setFormName(e.target.value);
+                  clearError("name");
+                }}
                 autoFocus
               />
             </Field>
 
+            <Field label="Category" htmlFor="sub-category" hint="Optional — used when you mark it paid">
+              {/* Full width so the picker fits the dialog; scroll its list into view when it opens. */}
+              <div
+                onClick={(e) => {
+                  const wrap = e.currentTarget;
+                  requestAnimationFrame(() =>
+                    wrap.querySelector('[role="listbox"]')?.parentElement?.scrollIntoView({ block: "nearest", behavior: "smooth" })
+                  );
+                }}
+              >
+                <CategorySelect
+                  id="sub-category"
+                  categories={expenseCategories}
+                  kindFilter="expense"
+                  value={formCategory}
+                  onChange={setFormCategory}
+                  placeholder="No category"
+                  clearLabel="No category"
+                />
+              </div>
+            </Field>
+
             <div className="grid grid-cols-2 gap-3">
-              <Field label="Amount" htmlFor="sub-amount">
+              <Field label="Amount" htmlFor="sub-amount" error={errors.amount}>
                 <div className="relative">
-                  <span className="pointer-events-none absolute left-3.5 top-1/2 -translate-y-1/2 text-sm text-fg-3">{symbol}</span>
+                  <span className="pointer-events-none absolute left-3.5 top-1/2 -translate-y-1/2 text-sm text-fg-3">{formCurrency === userCurrency ? symbol : formCurrency}</span>
                   <Input
                     id="sub-amount"
-                    type="number"
+                    type="text"
                     inputMode="decimal"
-                    step="0.01"
-                    min={0}
-                    placeholder="0.00"
+                    autoComplete="off"
+                    placeholder={currencyExponent(formCurrency) === 0 ? "0" : "0.00"}
                     value={formAmount}
+                    aria-invalid={!!errors.amount}
                     onFocus={(e) => e.target.select()}
-                    onChange={(e) => setFormAmount(e.target.value)}
+                    onChange={(e) => {
+                      setFormAmount(e.target.value);
+                      clearError("amount");
+                    }}
                     className="num pl-8"
-                    required
                   />
                 </div>
               </Field>
               <Field label="How often" htmlFor="sub-frequency">
-                <NativeSelect id="sub-frequency" value={formFrequency} onChange={(e) => setFormFrequency(e.target.value as Frequency)}>
+                <NativeSelect
+                  id="sub-frequency"
+                  value={formFrequency}
+                  onChange={(e) => {
+                    setFormFrequency(e.target.value as Frequency);
+                    setErrors((prev) => ({ ...prev, day: undefined, next: undefined }));
+                  }}
+                >
                   <option value="monthly">Monthly</option>
                   <option value="yearly">Yearly</option>
                   <option value="weekly">Weekly</option>
@@ -513,46 +564,44 @@ export default function SubscriptionsPage() {
 
             <div className="grid grid-cols-2 gap-3">
               {formFrequency === "monthly" ? (
-                <Field label="Charge day" htmlFor="sub-day" hint="Day of the month (1–31)">
+                <Field label="Charge day" htmlFor="sub-day" hint="Day of the month (1–31)" error={errors.day}>
                   <Input
                     id="sub-day"
-                    type="number"
+                    type="text"
                     inputMode="numeric"
-                    min={1}
-                    max={31}
+                    autoComplete="off"
                     value={formBillingDay}
-                    onChange={(e) => setFormBillingDay(e.target.value)}
+                    aria-invalid={!!errors.day}
+                    onChange={(e) => {
+                      setFormBillingDay(e.target.value);
+                      clearError("day");
+                    }}
                     className="num"
                   />
                 </Field>
               ) : (
-                <Field label="Next charge" htmlFor="sub-next" hint={formFrequency === "weekly" ? "Repeats every 7 days" : "Repeats every year"}>
+                <Field label="Next charge" htmlFor="sub-next" hint={formFrequency === "weekly" ? "Repeats every 7 days" : "Repeats every year"}
+                  error={errors.next}
+                >
                   <Input
                     id="sub-next"
                     type="date"
                     value={formNextDate}
-                    onChange={(e) => setFormNextDate(e.target.value)}
-                    required
+                    aria-invalid={!!errors.next}
+                    onChange={(e) => {
+                      setFormNextDate(e.target.value);
+                      clearError("next");
+                    }}
                   />
                 </Field>
               )}
-              <Field label="Category" htmlFor="sub-category" hint="Optional">
-                <NativeSelect id="sub-category" value={formCategory} onChange={(e) => setFormCategory(e.target.value)}>
-                  <option value="">None</option>
-                  {expenseCategories.map((c) => (
-                    <option key={c.id} value={c.id}>
-                      {c.name}
-                    </option>
-                  ))}
-                </NativeSelect>
-              </Field>
             </div>
 
             <DialogFooter>
               <Button type="button" variant="outline" onClick={() => setModalOpened(false)}>
                 Cancel
               </Button>
-              <Button type="submit" disabled={saving || !formName.trim()}>
+              <Button type="submit" disabled={saving}>
                 {saving ? "Saving…" : editingItem ? "Save changes" : "Add subscription"}
               </Button>
             </DialogFooter>
