@@ -2,21 +2,20 @@
 
 import { useState } from "react";
 import Link from "next/link";
-import { useRouter } from "next/navigation";
 import { motion } from "framer-motion";
-import { AlertCircle, ArrowRight, Check, CheckCircle2, Eye, EyeOff, Loader2, PiggyBank } from "lucide-react";
+import { AlertCircle, ArrowRight, Check, Eye, EyeOff, Loader2, PiggyBank } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Field, Input } from "@/components/ui/input";
 import { Logo } from "@/components/ui/kit";
 import { ThemeToggle } from "@/components/ThemeToggle";
 import { authClient } from "@/lib/auth-client";
+import { CheckInbox, VERIFY_CALLBACK_URL } from "@/components/CheckInbox";
 
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
 type FieldErrors = { name?: string | undefined; email?: string | undefined; password?: string | undefined };
 
 export default function SignupPage() {
-  const router = useRouter();
   const [name, setName] = useState("");
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
@@ -25,6 +24,7 @@ export default function SignupPage() {
   const [error, setError] = useState<string | null>(null);
   const [fieldErrors, setFieldErrors] = useState<FieldErrors>({});
   const [success, setSuccess] = useState(false);
+  const [sentTo, setSentTo] = useState("");
 
   const handleSignup = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -57,7 +57,8 @@ export default function SignupPage() {
         name: trimmedName,
         email: trimmedEmail,
         password,
-        callbackURL: "/dashboard",
+        // The confirmation link lands here, already signed in.
+        callbackURL: VERIFY_CALLBACK_URL,
       });
 
       if (authError) {
@@ -69,11 +70,9 @@ export default function SignupPage() {
         return;
       }
 
+      // Accounts must be confirmed by email before first sign-in.
+      setSentTo(trimmedEmail);
       setSuccess(true);
-      if (typeof window !== "undefined") {
-        localStorage.setItem("ledger_user_email", trimmedEmail);
-      }
-      setTimeout(() => router.push("/dashboard"), 1200);
     } catch (err: any) {
       setError(err?.message ?? "Something went wrong. Please try again.");
     } finally {
@@ -104,16 +103,24 @@ export default function SignupPage() {
             transition={{ duration: 0.3 }}
             className="w-full max-w-sm"
           >
-            <h1 className="text-2xl font-semibold tracking-tight text-fg sm:text-[28px]">Create your account</h1>
-            <p className="mt-1.5 text-sm text-fg-2">Free forever. No bank connection needed.</p>
+            <h1 className="text-2xl font-semibold tracking-tight text-fg sm:text-[28px]">
+              {success ? "One last step" : "Create your account"}
+            </h1>
+            <p className="mt-1.5 text-sm text-fg-2">
+              {success ? "Confirm your email and you're in." : "Free forever. No bank connection needed."}
+            </p>
 
             {success && (
-              <div
-                role="status"
-                className="mt-6 flex items-center gap-2.5 rounded-xl border border-positive/20 bg-positive-subtle p-3 text-sm text-positive"
-              >
-                <CheckCircle2 className="size-4 shrink-0" />
-                <p>Account created. Taking you to your dashboard…</p>
+              <div className="mt-6">
+                <CheckInbox
+                  email={sentTo}
+                  intro="Almost there! We sent a confirmation link to"
+                  onUseDifferentEmail={() => {
+                    setSuccess(false);
+                    setEmail("");
+                    setPassword("");
+                  }}
+                />
               </div>
             )}
 
@@ -127,7 +134,7 @@ export default function SignupPage() {
               </div>
             )}
 
-            <form className="mt-6 space-y-4" onSubmit={handleSignup} noValidate>
+            <form className={success ? "hidden" : "mt-6 space-y-4"} onSubmit={handleSignup} noValidate>
               <Field label="Name" htmlFor="signup-name" error={fieldErrors.name}>
                 <Input
                   id="signup-name"

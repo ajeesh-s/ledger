@@ -34,6 +34,10 @@ services:
       WEB_URL: ${WEB_URL:-https://calmcoins.com}
       SUPERADMIN_EMAIL: ${SUPERADMIN_EMAIL:-admin@ledger.com}
       SUPERADMIN_PASSWORD: ${SUPERADMIN_PASSWORD:-}
+      EMAIL_PROVIDER: ${EMAIL_PROVIDER:-}
+      BREVO_API_KEY: ${BREVO_API_KEY:-}
+      EMAIL_FROM: ${EMAIL_FROM:-}
+      EMAIL_FROM_NAME: ${EMAIL_FROM_NAME:-Calm Coins}
     depends_on:
       db:
         condition: service_healthy

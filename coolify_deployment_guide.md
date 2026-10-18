@@ -43,6 +43,11 @@ WEB_URL=https://app.yourdomain.com
 SUPERADMIN_EMAIL=you@yourdomain.com
 SUPERADMIN_PASSWORD=AtLeast12CharsAndUnique
 
+# Sign-up verification emails via Brevo (HTTPS API). EMAIL_FROM must be verified in Brevo.
+BREVO_API_KEY=xkeysib-your-key
+EMAIL_FROM=noreply@yourdomain.com
+EMAIL_FROM_NAME=Calm Coins
+
 # Frontend (baked in at build time)
 NEXT_PUBLIC_API_URL=https://api.yourdomain.com
 # PayPal donations: Live REST client ID (developer.paypal.com → Apps & Credentials).

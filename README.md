@@ -91,6 +91,9 @@ The API reads variables from the process environment (there is no automatic `.en
 | `SUPERADMIN_EMAIL` | api | `admin@ledger.com` | Super Admin created on first start. |
 | `SUPERADMIN_PASSWORD` | api | `password123` (dev only) | **Required in production** (≥ 12 chars). Applied only when the admin is first created. |
 | `RATE_LIMIT_MAX` | api | `100` | Requests per minute per IP. Raise only for local e2e runs. |
+| `BREVO_API_KEY` | api | — | Brevo API key (`xkeysib-…`). When set, verification emails are sent through Brevo. |
+| `EMAIL_PROVIDER` | api | `console` without a key | `brevo` or `console` (console prints emails and their links to the API log). |
+| `EMAIL_FROM` / `EMAIL_FROM_NAME` | api | `noreply@calmcoins.com` / `Calm Coins` | Sender — must be verified in Brevo. |
 | `LOG_LEVEL` | api | `info` | |
 | `API_INTERNAL_URL` | web (server) | `http://localhost:4000` dev / `http://api:4000` prod | Target of the `/v1` and `/api/auth` rewrites. |
 | `NEXT_PUBLIC_API_URL` | web (build) | — | Public API URL (build-time). |
@@ -139,6 +142,20 @@ On every start (so on every release) the API runs [`packages/db/src/seed.ts`](pa
 Saving calls `POST /v1/transactions/import` (≤ 5,000 rows): the server re-validates everything, checks the account and categories belong to the user, and writes all rows in **one database transaction** — all or nothing. Each row carries a stable `clientId` (unique per user), so retrying an import never creates duplicates.
 
 Parsing and validation live in [`apps/web/lib/import/statement.ts`](apps/web/lib/import/statement.ts) (unit-tested with Swedish, UK, US, German and Excel layouts).
+
+---
+
+## Email verification
+
+New accounts must confirm their email before they can sign in (Better Auth `requireEmailVerification`).
+
+1. Sign-up sends a branded confirmation email and shows **Check your inbox** (resend after 60 s).
+2. The link (valid 24 h) goes to `/api/auth/verify-email`, verifies the account, signs the user in and lands on `/email-verified` → dashboard (the first-login tour starts there).
+3. Signing in before confirming shows **Confirm your email first** with a resend button; expired or used links offer a fresh link.
+
+Emails are sent the same way as in the MockPrepAI project: Brevo's transactional HTTPS API (`api.brevo.com/v3/smtp/email`), which avoids blocked SMTP ports on VPS hosts. Without `BREVO_API_KEY` the API runs in **console mode** and prints each email's links to its log — handy in development. In **production without a Brevo key, verification is switched off** (new users can sign in straight away, and the log says so) — otherwise nobody could ever confirm. Templates live in `apps/api/src/email/`.
+
+Accounts that existed before verification was introduced were marked verified **once** (`app_migrations` key `2026-10-email-verification-grandfather`), so nobody was locked out. The Super Admin is created verified.
 
 ---
 

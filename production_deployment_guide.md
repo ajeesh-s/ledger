@@ -129,6 +129,11 @@ In your **Hostinger hPanel** -> **DNS Zone Editor**, add `A` records pointing yo
    SUPERADMIN_EMAIL=you@yourdomain.com
    SUPERADMIN_PASSWORD=AtLeast12CharsAndUnique
 
+   # Sign-up verification emails via Brevo (HTTPS API). EMAIL_FROM must be verified in Brevo.
+   BREVO_API_KEY=xkeysib-your-key
+   EMAIL_FROM=noreply@yourdomain.com
+   EMAIL_FROM_NAME=Calm Coins
+
    # ─── Next.js Public Client Environment (baked in at build time) ───
    NEXT_PUBLIC_API_URL=https://yourdomain.com
    # PayPal donations: Live REST client ID (developer.paypal.com → Apps & Credentials).

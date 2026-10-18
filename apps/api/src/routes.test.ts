@@ -3,6 +3,7 @@
 
 import { describe, expect, it, beforeAll, afterAll } from "vitest";
 import { buildApp } from "./app.js";
+import { testOutbox } from "./email/email.js";
 import type { FastifyInstance } from "fastify";
 
 describe("Fastify API Route Unit Tests (Super Admin)", () => {
@@ -326,6 +327,62 @@ describe("Fastify API Route Unit Tests (Super Admin)", () => {
   });
 
   // 13. Server-side validation — bad data is rejected with a 400 and a human message
+  describe("email verification", () => {
+    const email = "verify-me@calmcoins.test";
+    const origin = { origin: "http://localhost:3000" };
+
+    it("requires new users to confirm their email before signing in", async () => {
+      testOutbox.length = 0;
+      const signUp = await app.inject({
+        method: "POST",
+        url: "/api/auth/sign-up/email",
+        headers: origin,
+        payload: { email, password: "password123", name: "Vera Verify", callbackURL: "/email-verified" },
+      });
+      expect(signUp.statusCode).toBe(200);
+      expect(signUp.json().token ?? null).toBeNull(); // no session until verified
+
+      const blocked = await app.inject({
+        method: "POST",
+        url: "/api/auth/sign-in/email",
+        headers: origin,
+        payload: { email, password: "password123" },
+      });
+      expect(blocked.statusCode).toBe(403);
+      expect(blocked.json().code).toBe("EMAIL_NOT_VERIFIED");
+
+      await new Promise((r) => setTimeout(r, 50)); // email is sent without blocking the response
+      const mail = testOutbox.find((m) => m.to === email);
+      expect(mail?.subject).toBe("Confirm your email for Calm Coins");
+      expect(mail?.html).toContain("Hi Vera");
+      const link = mail!.text.match(/https?:\/\/\S+/)![0];
+      expect(link).toContain("/api/auth/verify-email?token=");
+
+      const verify = await app.inject({ method: "GET", url: link.replace(/^https?:\/\/[^/]+/, ""), headers: origin });
+      expect(verify.statusCode).toBe(302);
+      expect(verify.headers.location).toContain("/email-verified");
+      expect(String(verify.headers["set-cookie"] ?? "")).toContain("session_token"); // signed straight in
+
+      const signIn = await app.inject({
+        method: "POST",
+        url: "/api/auth/sign-in/email",
+        headers: origin,
+        payload: { email, password: "password123" },
+      });
+      expect(signIn.statusCode).toBe(200);
+    });
+
+    it("rejects a tampered verification link", async () => {
+      const res = await app.inject({
+        method: "GET",
+        url: "/api/auth/verify-email?token=not-a-real-token&callbackURL=/email-verified",
+        headers: origin,
+      });
+      expect(res.statusCode).toBe(302);
+      expect(res.headers.location).toMatch(/error=/);
+    });
+  });
+
   describe("issue reports", () => {
     const as = (email: string) => (method: "POST" | "GET" | "PATCH", url: string, payload?: unknown) =>
       app.inject({ method, url, headers: { "x-user-email": email }, ...(payload ? { payload } : {}) });

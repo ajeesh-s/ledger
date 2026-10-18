@@ -6,6 +6,11 @@ import { drizzleAdapter } from "better-auth/adapters/drizzle";
 import { db } from "@ledger/db";
 import * as schema from "@ledger/db/schema";
 import { isNull } from "drizzle-orm";
+import { emailVerificationRequired, sendEmail } from "./email/email.js";
+import { verificationEmail } from "./email/templates.js";
+
+/** How long a verification link stays valid. */
+export const VERIFICATION_LINK_HOURS = 24;
 
 const IS_PRODUCTION = process.env.NODE_ENV === "production";
 
@@ -46,6 +51,22 @@ export const auth = betterAuth({
     enabled: true,
     autoSignIn: true,
     minPasswordLength: 8,
+    // New accounts must confirm their email before they can sign in.
+    // (Existing users were marked verified once when this was introduced — see seed.ts.)
+    requireEmailVerification: emailVerificationRequired(),
+  },
+  emailVerification: {
+    sendOnSignUp: true,
+    // Clicking the link signs the user straight in.
+    autoSignInAfterVerification: true,
+    expiresIn: VERIFICATION_LINK_HOURS * 60 * 60,
+    sendVerificationEmail: async ({ user, url }) => {
+      // Not awaited by the caller's response timing: a slow or failing email provider must not
+      // reveal whether an address exists, and errors are logged instead of failing sign-up.
+      void sendEmail(verificationEmail({ to: user.email, name: user.name, url, expiresHours: VERIFICATION_LINK_HOURS })).catch(
+        (err) => console.error("✉️  Verification email failed:", err?.message ?? err)
+      );
+    },
   },
   advanced: {
     crossSubDomainCookies: {

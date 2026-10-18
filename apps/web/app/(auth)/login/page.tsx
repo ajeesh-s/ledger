@@ -10,6 +10,7 @@ import { Field, Input } from "@/components/ui/input";
 import { Logo } from "@/components/ui/kit";
 import { ThemeToggle } from "@/components/ThemeToggle";
 import { authClient } from "@/lib/auth-client";
+import { CheckInbox } from "@/components/CheckInbox";
 
 const IS_DEV = process.env.NODE_ENV !== "production";
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
@@ -29,6 +30,8 @@ export default function LoginPage() {
   const [showPassword, setShowPassword] = useState(false);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  // Set when the account exists but its email hasn't been confirmed yet.
+  const [unverifiedEmail, setUnverifiedEmail] = useState<string | null>(null);
   const [fieldErrors, setFieldErrors] = useState<{ email?: string | undefined; password?: string | undefined }>({});
 
   /**
@@ -46,7 +49,8 @@ export default function LoginPage() {
     };
 
     try {
-      let authError: { message?: string | undefined; status?: number | undefined } | null = null;
+      setUnverifiedEmail(null);
+      let authError: { message?: string | undefined; status?: number | undefined; code?: string | undefined } | null = null;
       try {
         const res = await authClient.signIn.email({
           email: loginEmail,
@@ -56,6 +60,11 @@ export default function LoginPage() {
         authError = res.error ?? null;
       } catch (err: any) {
         authError = { message: err?.message };
+      }
+
+      if (authError && (authError.code === "EMAIL_NOT_VERIFIED" || authError.status === 403)) {
+        setUnverifiedEmail(loginEmail);
+        return;
       }
 
       if (authError && !(IS_DEV && persona)) {
@@ -125,7 +134,19 @@ export default function LoginPage() {
               </div>
             )}
 
-            <form className="mt-6 space-y-4" onSubmit={handleFormSubmit} noValidate>
+            {unverifiedEmail && (
+              <div className="mt-6">
+                <CheckInbox
+                  email={unverifiedEmail}
+                  title="Confirm your email first"
+                  intro="Your account isn't confirmed yet. We sent a confirmation link to"
+                  startWithCooldown={false}
+                  onUseDifferentEmail={() => setUnverifiedEmail(null)}
+                />
+              </div>
+            )}
+
+            <form className={unverifiedEmail ? "hidden" : "mt-6 space-y-4"} onSubmit={handleFormSubmit} noValidate>
               <Field label="Email" htmlFor="login-email" error={fieldErrors.email}>
                 <Input
                   id="login-email"

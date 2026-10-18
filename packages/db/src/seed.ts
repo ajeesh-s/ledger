@@ -320,6 +320,28 @@ export async function seed() {
   )`);
 
   // ==========================================
+  // One-time data steps. Each runs once per database, recorded in app_migrations.
+  // ==========================================
+  await safeExec(sql`CREATE TABLE IF NOT EXISTS app_migrations (
+    key text PRIMARY KEY,
+    applied_at timestamptz NOT NULL DEFAULT now()
+  )`);
+  const runOnce = async (key: string, step: () => Promise<void>) => {
+    const done = await db.execute(sql`SELECT 1 FROM app_migrations WHERE key = ${key}`);
+    const rows = (done as any).rows ?? done;
+    if (Array.isArray(rows) && rows.length > 0) return;
+    await step();
+    await db.execute(sql`INSERT INTO app_migrations (key) VALUES (${key}) ON CONFLICT (key) DO NOTHING`);
+    console.log(`✓ Applied one-time step: ${key}`);
+  };
+
+  // Email verification became required for new sign-ups. Everyone who signed up before that
+  // keeps access: mark existing accounts as verified exactly once (never touched again).
+  await runOnce("2026-10-email-verification-grandfather", async () => {
+    await db.execute(sql`UPDATE users SET email_verified = true WHERE email_verified = false`);
+  });
+
+  // ==========================================
   // 2. Ensure system-level default categories exist (userId: null)
   //    Only seeds if ZERO system categories exist — never overwrites existing data
   // ==========================================
@@ -389,6 +411,8 @@ export async function seed() {
         paydayAnchorDay: 1,
         baselineIncomeMinor: 0n,
         role: "super_admin",
+        // Created by the system with a known address; it can't receive a verification email first.
+        emailVerified: true,
       })
       .returning();
   } else if (adminUser.role !== "super_admin") {

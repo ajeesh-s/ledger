@@ -33,7 +33,6 @@ import { authClient } from "@/lib/auth-client";
 import { fetchApi } from "@/lib/api";
 import { useTheme } from "@/lib/theme-context";
 import { cn } from "@/lib/utils";
-import { ToastContainer } from "@/components/ToastContainer";
 import { ThemeToggle } from "@/components/ThemeToggle";
 import { QuickLogModal } from "@/components/QuickLogModal";
 import { SupportNudge } from "@/components/Support";
@@ -255,7 +254,6 @@ export function AppShellNavigation({ children }: { children: React.ReactNode }) 
   return (
     <MotionConfig reducedMotion="user">
     <div className="min-h-dvh bg-bg text-fg">
-      <ToastContainer />
 
       {/* ── Desktop sidebar ─────────────────────────────────────────── */}
       <aside className="fixed inset-y-0 left-0 z-40 hidden w-64 flex-col border-r border-line bg-surface lg:flex">
