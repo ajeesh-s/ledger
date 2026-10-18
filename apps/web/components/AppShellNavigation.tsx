@@ -20,6 +20,8 @@ import {
   Plus,
   Heart,
   Compass,
+  Bug,
+  MessageSquareWarning,
   MoreHorizontal,
   ChevronsUpDown,
   Sun,
@@ -35,6 +37,7 @@ import { ToastContainer } from "@/components/ToastContainer";
 import { ThemeToggle } from "@/components/ThemeToggle";
 import { QuickLogModal } from "@/components/QuickLogModal";
 import { SupportNudge } from "@/components/Support";
+import { ReportIssueDialog } from "@/components/ReportIssueDialog";
 import { ProductTour, TOUR_SEEN_KEY } from "@/components/ProductTour";
 import { Logo } from "@/components/ui/kit";
 import { Dialog, DialogContent, DialogTitle } from "@/components/ui/dialog";
@@ -43,6 +46,10 @@ interface NavItem {
   label: string;
   icon: LucideIcon;
   href: Route;
+  /** Only highlight on this exact path (e.g. /admin shouldn't light up on /admin/issues). */
+  exact?: boolean;
+  /** Small count shown next to the label. */
+  badge?: number | undefined;
 }
 
 const MAIN_NAV: NavItem[] = [
@@ -60,7 +67,17 @@ const PLAN_NAV: NavItem[] = [
 
 const SETTINGS_NAV: NavItem = { label: "Settings", icon: Settings, href: "/settings" };
 const SUPPORT_NAV: NavItem = { label: "Support", icon: Heart, href: "/support" };
-const ADMIN_NAV: NavItem[] = [{ label: "Backoffice", icon: ShieldCheck, href: "/admin" }];
+const ADMIN_NAV: NavItem[] = [
+  { label: "Backoffice", icon: ShieldCheck, href: "/admin", exact: true },
+  { label: "Reported issues", icon: Bug, href: "/admin/issues" },
+];
+const MY_REPORTS_NAV: NavItem = { label: "My reports", icon: MessageSquareWarning, href: "/reports" };
+
+/** Dispatch to open the "Report a problem" dialog from anywhere. */
+export const OPEN_REPORT_EVENT = "ledger:open-report";
+
+/** Fired by the admin issues page after a status change, so the sidebar count updates. */
+export const ISSUES_CHANGED_EVENT = "ledger:issues-changed";
 
 /** Fired by Settings after the profile is saved, so the shell shows the new name straight away. */
 export const PROFILE_UPDATED_EVENT = "ledger:profile-updated";
@@ -82,6 +99,12 @@ export function AppShellNavigation({ children }: { children: React.ReactNode }) 
   const [quickLogOpen, setQuickLogOpen] = React.useState(false);
   const [moreOpen, setMoreOpen] = React.useState(false);
   const [tourOpen, setTourOpen] = React.useState(false);
+  const [reportOpen, setReportOpen] = React.useState(false);
+  const [openIssues, setOpenIssues] = React.useState<number | undefined>(undefined);
+  const openReport = () => {
+    setMoreOpen(false);
+    setReportOpen(true);
+  };
 
   React.useEffect(() => {
     fetchApi<{ data: Me }>("/v1/users/me")
@@ -136,13 +159,32 @@ export function AppShellNavigation({ children }: { children: React.ReactNode }) 
   const isAdmin = role === "admin" || role === "super_admin";
 
   React.useEffect(() => {
-    if (isAdmin && pathname !== "/admin") {
+    if (isAdmin && !pathname.startsWith("/admin")) {
       router.replace("/admin");
     } else if (me && !isAdmin && pathname.startsWith("/admin")) {
       // The backoffice is for admins only; everyone else goes home.
       router.replace("/dashboard");
     }
   }, [isAdmin, me, pathname, router]);
+
+  // Any page can open the report dialog (e.g. the My reports page).
+  React.useEffect(() => {
+    const open = () => setReportOpen(true);
+    window.addEventListener(OPEN_REPORT_EVENT, open);
+    return () => window.removeEventListener(OPEN_REPORT_EVENT, open);
+  }, []);
+
+  // Admins see how many reported issues still need attention.
+  React.useEffect(() => {
+    if (!isAdmin) return;
+    const load = () =>
+      fetchApi<{ data: { openIssuesCount?: number } }>("/v1/admin/stats")
+        .then((r) => setOpenIssues(r.data?.openIssuesCount ?? 0))
+        .catch(() => {});
+    load();
+    window.addEventListener(ISSUES_CHANGED_EVENT, load);
+    return () => window.removeEventListener(ISSUES_CHANGED_EVENT, load);
+  }, [isAdmin, pathname]);
 
   // Offer the tour automatically the first time each user signs in (on any device).
   // The server remembers it per user; the browser cache only avoids a repeat if saving failed.
@@ -197,7 +239,7 @@ export function AppShellNavigation({ children }: { children: React.ReactNode }) 
     router.push("/login");
   };
 
-  const isActive = (href: string) => pathname === href || pathname.startsWith(`${href}/`);
+  const isActive = (href: string, exact = false) => pathname === href || (!exact && pathname.startsWith(`${href}/`));
 
   const userMenu = (
     <UserMenu
@@ -205,6 +247,7 @@ export function AppShellNavigation({ children }: { children: React.ReactNode }) 
       email={displayEmail}
       initials={initials}
       isAdmin={isAdmin}
+      onReport={openReport}
       onSignOut={handleSignOut}
     />
   );
@@ -252,12 +295,23 @@ export function AppShellNavigation({ children }: { children: React.ReactNode }) 
 
         <nav className="flex-1 overflow-y-auto px-3 py-2" aria-label="Main">
           {isAdmin ? (
-            <NavGroup items={ADMIN_NAV} isActive={isActive} />
+            <NavGroup
+              items={ADMIN_NAV.map((i) => (i.href === "/admin/issues" ? { ...i, badge: openIssues } : i))}
+              isActive={isActive}
+            />
           ) : (
             <>
               <NavGroup items={MAIN_NAV} isActive={isActive} />
               <NavGroup label="Money tools" items={PLAN_NAV} isActive={isActive} />
               <NavGroup items={[SETTINGS_NAV, SUPPORT_NAV]} isActive={isActive} className="mt-4" />
+              <button
+                type="button"
+                onClick={openReport}
+                className="group/nav flex h-9 w-full items-center gap-3 rounded-lg px-3 text-sm font-medium text-fg-2 transition-colors hover:bg-surface-2 hover:text-fg"
+              >
+                <Bug className="size-[18px] transition-transform duration-200 group-hover/nav:-rotate-12" />
+                Report a problem
+              </button>
             </>
           )}
         </nav>
@@ -291,6 +345,7 @@ export function AppShellNavigation({ children }: { children: React.ReactNode }) 
             email={displayEmail}
             initials={initials}
             isAdmin={isAdmin}
+            onReport={openReport}
             onSignOut={handleSignOut}
           />
         </div>
@@ -336,7 +391,7 @@ export function AppShellNavigation({ children }: { children: React.ReactNode }) 
               onClick={() => setMoreOpen(true)}
               className={cn(
                 "flex flex-col items-center gap-1 py-1 text-[11px] font-medium",
-                [...PLAN_NAV, MAIN_NAV[3]!, SETTINGS_NAV, SUPPORT_NAV].some((i) => isActive(i.href)) ? "text-accent" : "text-fg-3"
+                [...PLAN_NAV, MAIN_NAV[3]!, SETTINGS_NAV, SUPPORT_NAV, MY_REPORTS_NAV].some((i) => isActive(i.href)) ? "text-accent" : "text-fg-3"
               )}
             >
               <MoreHorizontal className="size-5" />
@@ -351,7 +406,7 @@ export function AppShellNavigation({ children }: { children: React.ReactNode }) 
         <DialogContent className="sm:max-w-md">
           <DialogTitle>More</DialogTitle>
           <div className="grid grid-cols-3 gap-2">
-            {[MAIN_NAV[3]!, ...PLAN_NAV, SETTINGS_NAV, SUPPORT_NAV].map((item) => {
+            {[MAIN_NAV[3]!, ...PLAN_NAV, SETTINGS_NAV, SUPPORT_NAV, MY_REPORTS_NAV].map((item) => {
               const Icon = item.icon;
               return (
                 <Link
@@ -370,6 +425,14 @@ export function AppShellNavigation({ children }: { children: React.ReactNode }) 
                 </Link>
               );
             })}
+            <button
+              type="button"
+              onClick={openReport}
+              className="flex flex-col items-center gap-2 rounded-2xl border border-line bg-surface-2/50 p-4 text-[13px] font-medium text-fg transition-colors hover:bg-surface-2"
+            >
+              <Bug className="size-5" />
+              Report a problem
+            </button>
           </div>
           <div className="flex items-center justify-between rounded-2xl bg-surface-2/60 p-3">
             <span className="text-sm text-fg-2">Appearance</span>
@@ -380,6 +443,7 @@ export function AppShellNavigation({ children }: { children: React.ReactNode }) 
       </Dialog>
 
       {!isAdmin && <ProductTour open={tourOpen} onClose={closeTour} />}
+      {!isAdmin && <ReportIssueDialog open={reportOpen} onOpenChange={setReportOpen} />}
 
       <QuickLogModal open={quickLogOpen} onOpenChange={setQuickLogOpen} onSuccess={() => {}} />
 
@@ -398,7 +462,7 @@ function NavGroup({
 }: {
   label?: string;
   items: NavItem[];
-  isActive: (href: string) => boolean;
+  isActive: (href: string, exact?: boolean) => boolean;
   className?: string;
 }) {
   return (
@@ -406,7 +470,7 @@ function NavGroup({
       {label && <p className="eyebrow px-3 pb-1.5 pt-4">{label}</p>}
       <ul className="space-y-0.5">
         {items.map((item) => {
-          const active = isActive(item.href);
+          const active = isActive(item.href, item.exact);
           const Icon = item.icon;
           return (
             <li key={item.href}>
@@ -434,6 +498,11 @@ function NavGroup({
                   )}
                 />
                 <span className="relative">{item.label}</span>
+                {!!item.badge && (
+                  <span className="relative ml-auto rounded-full bg-negative px-1.5 py-0.5 text-[11px] font-semibold leading-none text-white">
+                    {item.badge > 99 ? "99+" : item.badge}
+                  </span>
+                )}
               </Link>
             </li>
           );
@@ -475,6 +544,7 @@ function UserMenu({
   initials,
   isAdmin,
   compact = false,
+  onReport,
   onSignOut,
 }: {
   name: string;
@@ -482,6 +552,7 @@ function UserMenu({
   initials: string;
   isAdmin: boolean;
   compact?: boolean;
+  onReport: () => void;
   onSignOut: () => void;
 }) {
   const { resolvedTheme, setTheme } = useTheme();
@@ -540,6 +611,18 @@ function UserMenu({
             <DropdownMenu.Item asChild className={itemCls}>
               <Link href="/support">
                 <Heart className="heartbeat fill-heart/25 text-heart!" /> Support Calm Coins
+              </Link>
+            </DropdownMenu.Item>
+          )}
+          {!isAdmin && (
+            <DropdownMenu.Item className={itemCls} onSelect={onReport}>
+              <Bug /> Report a problem
+            </DropdownMenu.Item>
+          )}
+          {!isAdmin && (
+            <DropdownMenu.Item asChild className={itemCls}>
+              <Link href="/reports">
+                <MessageSquareWarning /> My reports
               </Link>
             </DropdownMenu.Item>
           )}

@@ -1,7 +1,9 @@
 // apps/api/src/routes/v1/admin.ts — Admin Backoffice Management API
 
 import type { FastifyInstance } from "fastify";
-import { db, users, userModules, userSubscriptions, transactions, ledgerAccounts, categories, eq, and, sql } from "@ledger/db";
+import { db, users, userModules, userSubscriptions, transactions, ledgerAccounts, categories, issueReports, eq, and, or, desc, sql } from "@ledger/db";
+import { ISSUE_PRIORITIES, ISSUE_STATUSES, ISSUE_TYPES } from "./issues.js";
+import { parseBody } from "./validation.js";
 import { requireAuth, type AuthenticatedRequest } from "../../middleware/auth.js";
 import { z } from "zod";
 
@@ -25,7 +27,8 @@ export async function adminRoutes(app: FastifyInstance) {
 
   // Helper middleware check for admin/super_admin role
   const ensureAdmin = (req: AuthenticatedRequest, reply: any) => {
-    if (req.user.role !== "admin" && req.user.role !== "super_admin" && req.user.email !== "admin@ledger.com") {
+    // Role only — an email address must never grant admin rights (anyone can sign up with any address).
+    if (req.user.role !== "admin" && req.user.role !== "super_admin") {
       reply.status(403).send({ error: { code: "FORBIDDEN", message: "Admin privileges required." } });
       return false;
     }
@@ -45,11 +48,19 @@ export async function adminRoutes(app: FastifyInstance) {
     return {
       data: {
         totalUsers: allUsers.length,
-        adminUsersCount: allUsers.filter((u: any) => u.role === "admin" || u.email === "admin@ledger.com").length,
-        standardUsersCount: allUsers.filter((u: any) => u.role !== "admin" && u.email !== "admin@ledger.com").length,
+        adminUsersCount: allUsers.filter((u: any) => u.role === "admin" || u.role === "super_admin").length,
+        standardUsersCount: allUsers.filter((u: any) => u.role !== "admin" && u.role !== "super_admin").length,
         totalTransactionsLogged: allTx.length,
         totalAccountsManaged: allAccounts.length,
         activeSubscriptionsCount: allSubs.filter((s: any) => s.status === "active").length,
+        openIssuesCount: Number(
+          (
+            await db
+              .select({ c: sql<number>`count(*)` })
+              .from(issueReports)
+              .where(or(eq(issueReports.status, "open"), eq(issueReports.status, "in_progress")))
+          )[0]?.c ?? 0
+        ),
       },
     };
   });
@@ -263,6 +274,96 @@ export async function adminRoutes(app: FastifyInstance) {
         { id: "tmpl_cash", name: "Cash Wallet", type: "cash", description: "Physical cash envelope for day-to-day petty cash" },
       ],
     };
+  });
+
+  // ─── Reported issues ─────────────────────────────────────────────────────
+
+  const IssueQuerySchema = z.object({
+    status: z.enum([...ISSUE_STATUSES, "active", "all"] as [string, ...string[]]).default("active"),
+    type: z.enum([...ISSUE_TYPES, "all"] as [string, ...string[]]).default("all"),
+    search: z.string().trim().max(200).optional(),
+  });
+
+  const UpdateIssueSchema = z
+    .object({
+      status: z.enum(ISSUE_STATUSES, { errorMap: () => ({ message: "Choose a valid status." }) }).optional(),
+      priority: z.enum(ISSUE_PRIORITIES, { errorMap: () => ({ message: "Choose a valid priority." }) }).optional(),
+      adminNote: z
+        .string()
+        .transform((s) => s.trim())
+        .pipe(z.string().max(2000, "Keep the reply under 2000 characters."))
+        .nullable()
+        .optional(),
+    })
+    .refine((v) => v.status !== undefined || v.priority !== undefined || v.adminNote !== undefined, {
+      message: "Nothing to update.",
+    });
+
+  // GET /v1/admin/issues — All reports with reporter details. status=active means open + in progress.
+  app.get("/issues", async (req, reply) => {
+    const authReq = req as AuthenticatedRequest;
+    if (!ensureAdmin(authReq, reply)) return;
+    const q = parseBody(IssueQuerySchema, req.query);
+
+    const conditions = [];
+    if (q.status === "active") conditions.push(or(eq(issueReports.status, "open"), eq(issueReports.status, "in_progress")));
+    else if (q.status !== "all") conditions.push(eq(issueReports.status, q.status));
+    if (q.type !== "all") conditions.push(eq(issueReports.type, q.type));
+    if (q.search) {
+      const like = `%${q.search.toLowerCase()}%`;
+      conditions.push(
+        or(
+          sql`LOWER(${issueReports.title}) LIKE ${like}`,
+          sql`LOWER(${issueReports.description}) LIKE ${like}`,
+          sql`LOWER(${users.email}) LIKE ${like}`
+        )
+      );
+    }
+
+    const rows = await db
+      .select({ issue: issueReports, reporterName: users.name, reporterEmail: users.email })
+      .from(issueReports)
+      .leftJoin(users, eq(users.id, issueReports.userId))
+      .where(conditions.length ? and(...conditions) : undefined)
+      .orderBy(desc(issueReports.createdAt))
+      .limit(500);
+
+    const counts = await db
+      .select({ status: issueReports.status, c: sql<number>`count(*)` })
+      .from(issueReports)
+      .groupBy(issueReports.status);
+
+    return {
+      data: rows.map((r: any) => ({ ...r.issue, reporterName: r.reporterName, reporterEmail: r.reporterEmail })),
+      meta: { counts: Object.fromEntries(counts.map((c: any) => [c.status, Number(c.c)])) },
+    };
+  });
+
+  // PATCH /v1/admin/issues/:id — Change status / priority / reply to the reporter.
+  app.patch("/issues/:id", async (req, reply) => {
+    const authReq = req as AuthenticatedRequest;
+    if (!ensureAdmin(authReq, reply)) return;
+    const { id } = req.params as { id: string };
+    if (!/^[0-9a-f-]{36}$/i.test(id)) {
+      return reply.status(404).send({ error: { code: "NOT_FOUND", message: "Report not found." } });
+    }
+    const body = parseBody(UpdateIssueSchema, req.body);
+
+    const [existing] = await db.select().from(issueReports).where(eq(issueReports.id, id)).limit(1);
+    if (!existing) return reply.status(404).send({ error: { code: "NOT_FOUND", message: "Report not found." } });
+
+    const patch: Record<string, unknown> = { updatedAt: new Date() };
+    if (body.priority !== undefined) patch["priority"] = body.priority;
+    if (body.adminNote !== undefined) patch["adminNote"] = body.adminNote || null;
+    if (body.status !== undefined) {
+      patch["status"] = body.status;
+      const done = body.status === "resolved" || body.status === "closed";
+      patch["resolvedAt"] = done ? existing.resolvedAt ?? new Date() : null;
+      patch["resolvedBy"] = done ? existing.resolvedBy ?? authReq.user.id : null;
+    }
+
+    const [updated] = await db.update(issueReports).set(patch).where(eq(issueReports.id, id)).returning();
+    return { data: updated };
   });
 }
 

@@ -21,7 +21,8 @@ Calm Coins is a personal finance app built around one question: *how much is saf
 | **Settings** | Profile, base currency (150+), payday, usual income, categories, light/dark/system theme. |
 | **Guided tour** | 15-step spotlight tour of the real app. Offered once on each user's first sign-in; replay any time from **Take a tour** (sidebar) / **Tour** (mobile header). |
 | **Support & donations** | PayPal donations (Smart Buttons: PayPal or card) from the in-app Support page and the public `/donate` page — see [Donations](#donations). |
-| **Backoffice** | Super Admin area at `/admin`: users, roles, feature modules, usage stats. |
+| **Report a problem** | Users report bugs, confusing moments or ideas from anywhere (sidebar, account menu, mobile *More*). The page, browser, screen size and theme are attached (and shown to the user first). They follow status and replies under **My reports** (`/reports`). |
+| **Backoffice** | Super Admin area at `/admin`: users, roles, feature modules, usage stats — and **Reported issues** (`/admin/issues`): filter, search, prioritise, reply and resolve reports, with an open-count badge in the sidebar. |
 
 Design: warm neutrals with the burgundy + gold Calm Coins brand, full light and dark themes, mobile-first layout (sidebar on desktop, bottom tab bar on phones), calm motion that respects *reduce motion*.
 
@@ -138,6 +139,15 @@ On every start (so on every release) the API runs [`packages/db/src/seed.ts`](pa
 Saving calls `POST /v1/transactions/import` (≤ 5,000 rows): the server re-validates everything, checks the account and categories belong to the user, and writes all rows in **one database transaction** — all or nothing. Each row carries a stable `clientId` (unique per user), so retrying an import never creates duplicates.
 
 Parsing and validation live in [`apps/web/lib/import/statement.ts`](apps/web/lib/import/statement.ts) (unit-tested with Swedish, UK, US, German and Excel layouts).
+
+---
+
+## Issue reports
+
+- **Users:** `POST /v1/issues` (type `bug` | `confusing` | `idea`, title 3–120 chars, details 10–5000 chars, page path, a small allow-listed device context) — limited to 10 reports per 15 minutes; `GET /v1/issues/mine` lists their own reports with status and the admin's reply.
+- **Admins:** `GET /v1/admin/issues?status=active|open|in_progress|resolved|closed|all&type=&search=` (with reporter name/email and per-status counts) and `PATCH /v1/admin/issues/:id` (`status`, `priority` low/normal/high/urgent, `adminNote` ≤ 2000 chars — shown to the reporter). Resolving/closing records who and when.
+- Stored in the `issue_reports` table (created additively on startup). Text is stored and rendered as plain text.
+- Admin access is granted by **role** (`admin` / `super_admin`) only — never by email address.
 
 ---
 

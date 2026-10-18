@@ -290,6 +290,25 @@ export async function seed() {
     updated_at timestamptz NOT NULL DEFAULT now()
   )`);
 
+  await safeExec(sql`CREATE TABLE IF NOT EXISTS issue_reports (
+    id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+    user_id text NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    type text NOT NULL DEFAULT 'bug',
+    title text NOT NULL,
+    description text NOT NULL,
+    page_path text,
+    context jsonb,
+    status text NOT NULL DEFAULT 'open',
+    priority text NOT NULL DEFAULT 'normal',
+    admin_note text,
+    resolved_by text,
+    resolved_at timestamptz,
+    created_at timestamptz NOT NULL DEFAULT now(),
+    updated_at timestamptz NOT NULL DEFAULT now()
+  )`);
+  await safeExec(sql`CREATE INDEX IF NOT EXISTS issue_reports_user_id_idx ON issue_reports (user_id)`);
+  await safeExec(sql`CREATE INDEX IF NOT EXISTS issue_reports_status_idx ON issue_reports (status)`);
+
   await safeExec(sql`CREATE TABLE IF NOT EXISTS insights (
     id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
     user_id text NOT NULL REFERENCES users(id) ON DELETE CASCADE,

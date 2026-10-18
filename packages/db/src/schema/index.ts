@@ -623,6 +623,40 @@ export const insights = pgTable(
 
 // ─── Audit Log ───────────────────────────────────────────────────────────────
 
+// ─── Issue reports (user-submitted bugs / feedback) ──────────────────────────
+
+export const issueReports = pgTable(
+  "issue_reports",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    userId: text("user_id")
+      .notNull()
+      .references(() => users.id, { onDelete: "cascade" }),
+    // bug | confusing | idea
+    type: text("type").notNull().default("bug"),
+    title: text("title").notNull(),
+    description: text("description").notNull(),
+    // Page the user was on, e.g. "/budget"
+    pagePath: text("page_path"),
+    // Browser, screen size, theme… captured automatically.
+    context: jsonb("context"),
+    // open | in_progress | resolved | closed
+    status: text("status").notNull().default("open"),
+    // low | normal | high | urgent (set by admins)
+    priority: text("priority").notNull().default("normal"),
+    // Reply shown to the reporter.
+    adminNote: text("admin_note"),
+    resolvedBy: text("resolved_by"),
+    resolvedAt: timestamp("resolved_at", { withTimezone: true }),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+    updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => ({
+    userIdIdx: index("issue_reports_user_id_idx").on(t.userId),
+    statusIdx: index("issue_reports_status_idx").on(t.status),
+  })
+);
+
 export const auditLog = pgTable(
   "audit_log",
   {

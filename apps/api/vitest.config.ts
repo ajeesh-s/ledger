@@ -5,6 +5,8 @@ export default defineConfig({
   test: {
     globals: true,
     environment: "node",
+    // The whole suite runs from one address; the production limit (100/min) would throttle it.
+    env: { RATE_LIMIT_MAX: "100000" },
   },
   resolve: {
     alias: {

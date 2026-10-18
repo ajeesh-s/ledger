@@ -11,6 +11,7 @@ import { insightsRoutes } from "./insights.js";
 import { subscriptionsRoutes } from "./subscriptions.js";
 import { dashboardRoutes } from "./dashboard.js";
 import { adminRoutes } from "./admin.js";
+import { issuesRoutes } from "./issues.js";
 
 export async function v1Routes(app: FastifyInstance) {
   app.get("/", async () => ({ version: "1.0.0", status: "ok" }));
@@ -25,4 +26,5 @@ export async function v1Routes(app: FastifyInstance) {
   await app.register(insightsRoutes, { prefix: "/insights" });
   await app.register(subscriptionsRoutes, { prefix: "/subscriptions" });
   await app.register(adminRoutes, { prefix: "/admin" });
+  await app.register(issuesRoutes, { prefix: "/issues" });
 }

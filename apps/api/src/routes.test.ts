@@ -326,6 +326,83 @@ describe("Fastify API Route Unit Tests (Super Admin)", () => {
   });
 
   // 13. Server-side validation — bad data is rejected with a 400 and a human message
+  describe("issue reports", () => {
+    const as = (email: string) => (method: "POST" | "GET" | "PATCH", url: string, payload?: unknown) =>
+      app.inject({ method, url, headers: { "x-user-email": email }, ...(payload ? { payload } : {}) });
+    const userEmail = "reporter@calmcoins.test";
+    const user = as(userEmail);
+    const admin = as(adminEmail);
+
+    beforeAll(async () => {
+      await app.inject({
+        method: "POST",
+        url: "/api/auth/sign-up/email",
+        headers: { origin: "http://localhost:3000" },
+        payload: { email: userEmail, password: "password123", name: "Rae Reporter" },
+      });
+    });
+
+    it("lets a user report a problem and see only their own reports", async () => {
+      const bad = await user("POST", "/v1/issues", { type: "bug", title: "x", description: "short" });
+      expect(bad.statusCode).toBe(400);
+      expect(bad.json().error.message).toMatch(/at least 3 characters/);
+
+      const res = await user("POST", "/v1/issues", {
+        type: "bug",
+        title: "  Budget total looks wrong  ",
+        description: "The remaining amount doesn't change after I save.",
+        pagePath: "/budget",
+        context: { userAgent: "Test", viewport: "390x844", theme: "dark", secret: "dropped" },
+      });
+      expect(res.statusCode).toBe(201);
+      expect(res.json().data).toMatchObject({ title: "Budget total looks wrong", status: "open", pagePath: "/budget" });
+
+      const mine = await user("GET", "/v1/issues/mine");
+      expect(mine.json().data).toHaveLength(1);
+      expect(mine.json().data[0]).not.toHaveProperty("resolvedBy");
+    });
+
+    it("keeps the admin list for admins only", async () => {
+      expect((await user("GET", "/v1/admin/issues")).statusCode).toBe(403);
+      const list = await admin("GET", "/v1/admin/issues");
+      expect(list.statusCode).toBe(200);
+      const issue = list.json().data.find((i: { reporterEmail: string }) => i.reporterEmail === userEmail);
+      expect(issue).toBeTruthy();
+      expect(issue.context).toEqual({ userAgent: "Test", viewport: "390x844", theme: "dark" });
+    });
+
+    it("lets an admin resolve a report with a reply the reporter can read", async () => {
+      const list = await admin("GET", "/v1/admin/issues?search=budget");
+      const id = list.json().data[0].id;
+      expect((await user("PATCH", `/v1/admin/issues/${id}`, { status: "resolved" })).statusCode).toBe(403);
+      expect((await admin("PATCH", `/v1/admin/issues/${id}`, { status: "done" })).statusCode).toBe(400);
+
+      const upd = await admin("PATCH", `/v1/admin/issues/${id}`, {
+        status: "resolved",
+        priority: "high",
+        adminNote: "Fixed in today's release — thanks!",
+      });
+      expect(upd.statusCode).toBe(200);
+      expect(upd.json().data.resolvedAt).toBeTruthy();
+
+      const mine = (await user("GET", "/v1/issues/mine")).json().data[0];
+      expect(mine).toMatchObject({ status: "resolved", adminNote: "Fixed in today's release — thanks!" });
+      expect((await admin("GET", "/v1/admin/issues")).json().data.some((i: { id: string }) => i.id === id)).toBe(false); // not "active"
+      expect((await admin("GET", "/v1/admin/issues?status=all")).json().data.some((i: { id: string }) => i.id === id)).toBe(true);
+    });
+
+    it("never grants admin rights by email address alone", async () => {
+      // A normal user whose email happens to be the old hard-coded admin address gets no admin access.
+      await app.inject({
+        method: "POST",
+        url: "/api/auth/sign-up/email",
+        headers: { origin: "http://localhost:3000" },
+        payload: { email: "impostor@calmcoins.test", password: "password123", name: "Not Admin" },
+      });
+      expect((await as("impostor@calmcoins.test")("GET", "/v1/admin/stats")).statusCode).toBe(403);
+    });
+  });
+
   describe("statement import", () => {
     const send = (method: "POST" | "GET", url: string, payload?: unknown) =>
       app.inject({ method, url, headers: { "x-user-email": adminEmail }, ...(payload ? { payload } : {}) });
