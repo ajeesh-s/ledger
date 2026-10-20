@@ -155,6 +155,8 @@ New accounts must confirm their email before they can sign in (Better Auth `requ
 
 Emails are sent the same way as in the MockPrepAI project: Brevo's transactional HTTPS API (`api.brevo.com/v3/smtp/email`), which avoids blocked SMTP ports on VPS hosts. Without `BREVO_API_KEY` the API runs in **console mode** and prints each email's links to its log — handy in development. In **production without a Brevo key, verification is switched off** (new users can sign in straight away, and the log says so) — otherwise nobody could ever confirm. Templates live in `apps/api/src/email/`.
 
+Super admins can see who is verified in **Backoffice → Users** (Email column, *Unverified* filter) and **verify a user manually** (`PATCH /v1/admin/users/verify`) — e.g. when the email never arrives.
+
 Accounts that existed before verification was introduced were marked verified **once** (`app_migrations` key `2026-10-email-verification-grandfather`), so nobody was locked out. The Super Admin is created verified.
 
 ---

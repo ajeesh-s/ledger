@@ -50,6 +50,7 @@ export async function adminRoutes(app: FastifyInstance) {
         totalUsers: allUsers.length,
         adminUsersCount: allUsers.filter((u: any) => u.role === "admin" || u.role === "super_admin").length,
         standardUsersCount: allUsers.filter((u: any) => u.role !== "admin" && u.role !== "super_admin").length,
+        unverifiedUsersCount: allUsers.filter((u: any) => !u.emailVerified).length,
         totalTransactionsLogged: allTx.length,
         totalAccountsManaged: allAccounts.length,
         activeSubscriptionsCount: allSubs.filter((s: any) => s.status === "active").length,
@@ -94,6 +95,7 @@ export async function adminRoutes(app: FastifyInstance) {
         email: u.email,
         name: u.name,
         role: u.role,
+        emailVerified: !!u.emailVerified,
         baseCurrency: u.baseCurrency,
         baselineIncomeMinor: u.baselineIncomeMinor ? u.baselineIncomeMinor.toString() : "0",
         paydayAnchorDay: u.paydayAnchorDay,
@@ -135,6 +137,30 @@ export async function adminRoutes(app: FastifyInstance) {
       });
 
     return { success: true, message: `Module '${body.moduleKey}' set to ${body.isEnabled}` };
+  });
+
+  // PATCH /v1/admin/users/verify — Mark a user's email as verified without the email link
+  // (e.g. the email never arrived). Idempotent.
+  app.patch("/users/verify", async (req, reply) => {
+    const authReq = req as AuthenticatedRequest;
+    if (!ensureAdmin(authReq, reply)) return;
+
+    const parsed = z.object({ userId: z.string().min(1).max(64) }).safeParse(req.body);
+    if (!parsed.success) {
+      return reply.status(400).send({ error: { code: "VALIDATION_ERROR", message: "Pick a valid user." } });
+    }
+
+    const [updated] = await db
+      .update(users)
+      .set({ emailVerified: true, updatedAt: new Date() })
+      .where(eq(users.id, parsed.data.userId))
+      .returning();
+
+    if (!updated) {
+      return reply.status(404).send({ error: { code: "NOT_FOUND", message: "User not found." } });
+    }
+
+    return { data: { id: updated.id, email: updated.email, emailVerified: updated.emailVerified } };
   });
 
   // PATCH /v1/admin/users/role — Change user role (User vs Admin)

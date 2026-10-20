@@ -2,7 +2,8 @@
 
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { useRouter } from "next/navigation";
-import { BarChart3, FileSpreadsheet, Globe, Receipt, RefreshCw, Repeat, Search, ShieldCheck, TrendingDown, Users, Wallet } from "lucide-react";
+import { BadgeCheck, BarChart3, FileSpreadsheet, Globe, MailWarning, Receipt, RefreshCw, Repeat, Search, ShieldCheck, TrendingDown, Users, Wallet } from "lucide-react";
+import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import type { LucideIcon } from "lucide-react";
 import { fetchApi } from "@/lib/api";
 import { toast } from "@/lib/toast";
@@ -22,7 +23,7 @@ const MODULES: { key: string; label: string; icon: LucideIcon }[] = [
   { key: "reports", label: "Reports", icon: FileSpreadsheet },
 ];
 
-type UserFilter = "all" | "user" | "admin";
+type UserFilter = "all" | "user" | "admin" | "unverified";
 
 const isAdminRole = (role: string) => role === "admin" || role === "super_admin";
 
@@ -100,6 +101,24 @@ export default function AdminBackofficePage() {
     }
   };
 
+  // Verify a user's email without the link (e.g. it never arrived). Confirmed first.
+  const [verifyTarget, setVerifyTarget] = useState<any | null>(null);
+  const handleVerify = async () => {
+    if (!verifyTarget) return;
+    const userId = verifyTarget.id;
+    setBusy(`${userId}:verify`);
+    try {
+      await fetchApi("/v1/admin/users/verify", { method: "PATCH", body: JSON.stringify({ userId }) });
+      toast.success("Email verified", `${verifyTarget.email} can sign in now.`);
+      setUsers((prev) => prev.map((u) => (u.id === userId ? { ...u, emailVerified: true } : u)));
+      setVerifyTarget(null);
+    } catch (err: any) {
+      toast.error("Couldn't verify this user", err.message);
+    } finally {
+      setBusy(null);
+    }
+  };
+
   const handleToggleRole = async (userId: string, currentRole: string) => {
     const newRole = currentRole === "admin" ? "user" : "admin";
     setBusy(`${userId}:role`);
@@ -118,12 +137,14 @@ export default function AdminBackofficePage() {
   };
 
   const adminCount = users.filter((u) => isAdminRole(u.role)).length;
+  const unverifiedCount = users.filter((u) => !u.emailVerified).length;
 
   const filteredUsers = useMemo(() => {
     const q = search.trim().toLowerCase();
     return users.filter((u) => {
       if (filter === "user" && isAdminRole(u.role)) return false;
       if (filter === "admin" && !isAdminRole(u.role)) return false;
+      if (filter === "unverified" && u.emailVerified) return false;
       if (!q) return true;
       return String(u.name ?? "").toLowerCase().includes(q) || String(u.email ?? "").toLowerCase().includes(q);
     });
@@ -145,7 +166,7 @@ export default function AdminBackofficePage() {
     <div className="space-y-6 lg:space-y-8">
       <PageHeader
         title="Backoffice"
-        description="Manage users, roles and feature access."
+        description="Manage users, roles, email verification and feature access."
         actions={
           <Button variant="outline" onClick={() => void loadAdminData()} disabled={loading}>
             <RefreshCw className={cn(loading && "animate-spin")} />
@@ -160,7 +181,7 @@ export default function AdminBackofficePage() {
           icon={Users}
           loading={firstLoad}
           value={loadError && !stats ? "—" : (stats?.totalUsers ?? users.length)}
-          hint={`${adminCount} admin${adminCount === 1 ? "" : "s"}`}
+          hint={`${adminCount} admin${adminCount === 1 ? "" : "s"}${unverifiedCount ? ` · ${unverifiedCount} unverified` : ""}`}
         />
         <StatCard
           label="Recurring bills"
@@ -189,7 +210,7 @@ export default function AdminBackofficePage() {
         <div className="flex flex-col gap-3 border-b border-line p-4 sm:p-5 lg:flex-row lg:items-center lg:justify-between">
           <div>
             <h2 className="text-[15px] font-semibold tracking-tight text-fg">Users</h2>
-            <p className="mt-0.5 text-[13px] text-fg-2">Change roles and module access. Changes apply immediately.</p>
+            <p className="mt-0.5 text-[13px] text-fg-2">Change roles, module access and email verification. Changes apply immediately.</p>
           </div>
           <div className="flex flex-col gap-2 sm:flex-row sm:items-center">
             <SegmentedControl
@@ -201,6 +222,7 @@ export default function AdminBackofficePage() {
                 { value: "all", label: `All · ${users.length}` },
                 { value: "user", label: "Users" },
                 { value: "admin", label: "Admins" },
+                { value: "unverified", label: `Unverified · ${unverifiedCount}` },
               ]}
             />
             <div className="relative sm:w-64">
@@ -243,6 +265,7 @@ export default function AdminBackofficePage() {
                 <TableHeader>
                   <TableRow>
                     <TableHead>User</TableHead>
+                    <TableHead>Email</TableHead>
                     <TableHead>Role</TableHead>
                     <TableHead>Modules</TableHead>
                     <TableHead className="text-right">Actions</TableHead>
@@ -253,6 +276,9 @@ export default function AdminBackofficePage() {
                     <TableRow key={u.id}>
                       <TableCell>
                         <UserIdentity user={u} />
+                      </TableCell>
+                      <TableCell>
+                        <VerifiedStatus user={u} busy={busy} onVerify={() => setVerifyTarget(u)} />
                       </TableCell>
                       <TableCell>
                         <div className="flex items-center gap-1.5">
@@ -280,6 +306,7 @@ export default function AdminBackofficePage() {
                     <UserIdentity user={u} />
                     <RoleBadge role={u.role} />
                   </div>
+                  <VerifiedStatus user={u} busy={busy} onVerify={() => setVerifyTarget(u)} />
                   <ModuleChips user={u} busy={busy} onToggle={handleToggleModule} />
                   <div className="flex justify-end">
                     <RoleButton user={u} busy={busy} onToggle={handleToggleRole} />
@@ -290,6 +317,46 @@ export default function AdminBackofficePage() {
           </>
         )}
       </Card>
+
+      <Dialog open={!!verifyTarget} onOpenChange={(o) => !o && !busy && setVerifyTarget(null)}>
+        <DialogContent className="sm:max-w-md">
+          <DialogHeader>
+            <DialogTitle>Verify this email?</DialogTitle>
+            <DialogDescription>
+              <span className="font-medium text-fg">{verifyTarget?.email}</span> will be marked as verified without clicking the
+              confirmation link, and can sign in straight away. Only do this if you&apos;re sure the address belongs to them.
+            </DialogDescription>
+          </DialogHeader>
+          <DialogFooter>
+            <Button variant="outline" onClick={() => setVerifyTarget(null)} disabled={!!busy}>
+              Cancel
+            </Button>
+            <Button onClick={() => void handleVerify()} disabled={!!busy}>
+              <BadgeCheck /> {busy ? "Verifying…" : "Verify email"}
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+    </div>
+  );
+}
+
+function VerifiedStatus({ user, busy, onVerify }: { user: any; busy: string | null; onVerify: () => void }) {
+  if (user.emailVerified) {
+    return (
+      <Badge variant="positive">
+        <BadgeCheck /> Verified
+      </Badge>
+    );
+  }
+  return (
+    <div className="flex flex-wrap items-center gap-2">
+      <Badge variant="warning">
+        <MailWarning /> Unverified
+      </Badge>
+      <Button size="sm" variant="outline" onClick={onVerify} disabled={busy === `${user.id}:verify`}>
+        Verify
+      </Button>
     </div>
   );
 }

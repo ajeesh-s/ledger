@@ -372,6 +372,35 @@ describe("Fastify API Route Unit Tests (Super Admin)", () => {
       expect(signIn.statusCode).toBe(200);
     });
 
+    it("lets an admin verify a user without the email link", async () => {
+      const email = "manual-verify@calmcoins.test";
+      await app.inject({
+        method: "POST",
+        url: "/api/auth/sign-up/email",
+        headers: origin,
+        payload: { email, password: "password123", name: "Manny Manual" },
+      });
+      const signInBefore = await app.inject({ method: "POST", url: "/api/auth/sign-in/email", headers: origin, payload: { email, password: "password123" } });
+      expect(signInBefore.statusCode).toBe(403);
+
+      const list = await app.inject({ method: "GET", url: "/v1/admin/users", headers: { "x-user-email": adminEmail } });
+      const user = list.json().data.find((u: { email: string }) => u.email === email);
+      expect(user.emailVerified).toBe(false);
+
+      // Normal users can't do this.
+      expect(
+        (await app.inject({ method: "PATCH", url: "/v1/admin/users/verify", headers: { "x-user-email": email }, payload: { userId: user.id } }))
+          .statusCode
+      ).toBe(403);
+
+      const res = await app.inject({ method: "PATCH", url: "/v1/admin/users/verify", headers: { "x-user-email": adminEmail }, payload: { userId: user.id } });
+      expect(res.statusCode).toBe(200);
+      expect(res.json().data.emailVerified).toBe(true);
+
+      const signInAfter = await app.inject({ method: "POST", url: "/api/auth/sign-in/email", headers: origin, payload: { email, password: "password123" } });
+      expect(signInAfter.statusCode).toBe(200);
+    });
+
     it("rejects a tampered verification link", async () => {
       const res = await app.inject({
         method: "GET",
