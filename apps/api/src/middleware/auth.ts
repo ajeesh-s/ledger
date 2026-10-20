@@ -65,7 +65,25 @@ export async function requireAuth(req: FastifyRequest, reply: FastifyReply) {
       }
 
       if (session && session.user) {
-        (req as AuthenticatedRequest).user = session.user as any;
+        // Better Auth's session only carries its own user fields (id, email, name…), not our custom
+        // columns. Read role and base currency from the database — the source of truth, and role
+        // changes then apply immediately instead of after the session cookie cache expires.
+        const [dbUser] = await db
+          .select({ role: users.role, baseCurrency: users.baseCurrency, name: users.name, email: users.email })
+          .from(users)
+          .where(eq(users.id, session.user.id))
+          .limit(1);
+        if (!dbUser) {
+          reply.status(401).send({ error: { code: "UNAUTHORIZED", message: "Authentication required." } });
+          return;
+        }
+        (req as AuthenticatedRequest).user = {
+          id: session.user.id,
+          email: dbUser.email,
+          name: dbUser.name,
+          role: (dbUser.role as "user" | "admin" | "super_admin") ?? "user",
+          baseCurrency: dbUser.baseCurrency,
+        };
         (req as AuthenticatedRequest).session = session.session as any;
         return;
       }
