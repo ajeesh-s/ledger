@@ -4,6 +4,7 @@
 import { describe, expect, it, beforeAll, afterAll } from "vitest";
 import { buildApp } from "./app.js";
 import { testOutbox } from "./email/email.js";
+import { toPublicLink } from "./auth.js";
 import type { FastifyInstance } from "fastify";
 
 describe("Fastify API Route Unit Tests (Super Admin)", () => {
@@ -357,6 +358,8 @@ describe("Fastify API Route Unit Tests (Super Admin)", () => {
       expect(mail?.html).toContain("Hi Vera");
       const link = mail!.text.match(/https?:\/\/\S+/)![0];
       expect(link).toContain("/api/auth/verify-email?token=");
+      // Always the website (which forwards /api/auth to the API), never the API host on :4000.
+      expect(link.startsWith("http://localhost:3000/api/auth/verify-email")).toBe(true);
 
       const verify = await app.inject({ method: "GET", url: link.replace(/^https?:\/\/[^/]+/, ""), headers: origin });
       expect(verify.statusCode).toBe(302);
@@ -399,6 +402,18 @@ describe("Fastify API Route Unit Tests (Super Admin)", () => {
 
       const signInAfter = await app.inject({ method: "POST", url: "/api/auth/sign-in/email", headers: origin, payload: { email, password: "password123" } });
       expect(signInAfter.statusCode).toBe(200);
+    });
+
+    it("builds email links on the public website address", () => {
+      const req = (origin: string) => new Request("http://api:4000/api/auth/send-verification-email", { headers: { origin } });
+      const raw = "http://localhost:4000/api/auth/verify-email?token=abc.def&callbackURL=%2Femail-verified";
+      expect(toPublicLink(raw, req("https://www.calmcoins.com"))).toBe(
+        "https://www.calmcoins.com/api/auth/verify-email?token=abc.def&callbackURL=%2Femail-verified"
+      );
+      // The API's own address and untrusted sites are never used for links.
+      expect(toPublicLink(raw, req("http://localhost:4000"))).toMatch(/^http:\/\/localhost:3000\//);
+      expect(toPublicLink(raw, req("https://evil.example"))).toMatch(/^http:\/\/localhost:3000\//);
+      expect(toPublicLink(raw)).toMatch(/^http:\/\/localhost:3000\/api\/auth\/verify-email\?token=abc\.def/);
     });
 
     it("rejects a tampered verification link", async () => {

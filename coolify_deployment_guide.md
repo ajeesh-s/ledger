@@ -36,8 +36,9 @@ POSTGRES_DB=ledger_prod_db
 
 # Better Auth & Security
 BETTER_AUTH_SECRET=YOUR_64_BYTE_RANDOM_HEX_STRING
-BETTER_AUTH_URL=https://api.yourdomain.com
-WEB_URL=https://app.yourdomain.com
+# Both are your WEBSITE address — sign-in runs through the website, which forwards /api/auth/* to the API.
+BETTER_AUTH_URL=https://www.yourdomain.com
+WEB_URL=https://www.yourdomain.com
 
 # Super Admin — created on first start; the password is never changed by later deploys
 SUPERADMIN_EMAIL=you@yourdomain.com

@@ -21,6 +21,53 @@ if (IS_PRODUCTION && !process.env["BETTER_AUTH_SECRET"]) {
   );
 }
 
+export const TRUSTED_ORIGINS = [
+    process.env["WEB_URL"] ?? "https://calmcoins.com",
+    process.env["BETTER_AUTH_URL"] ?? "https://calmcoins.com",
+    "https://calmcoins.com",
+    "https://www.calmcoins.com",
+    "http://calmcoins.com",
+    "http://www.calmcoins.com",
+    "http://localhost:3000",
+    "http://localhost:3001",
+    "http://localhost:4000",
+    "http://api:4000",
+];
+
+const isApiOnlyOrigin = (o: string) => /:4000$/.test(o) || /\/\/api(:|$)/.test(o);
+
+/**
+ * Public address of the web app for links in emails. Auth always goes through the website
+ * (it forwards /api/auth/* to the API), so links must never point at the API host itself.
+ * Prefers the browser's Origin (only when trusted), then WEB_URL / APP_URL, then BETTER_AUTH_URL.
+ */
+export function publicAppOrigin(request?: Request | undefined): string {
+  const origin = request?.headers?.get("origin")?.replace(/\/+$/, "");
+  if (origin && TRUSTED_ORIGINS.includes(origin) && !isApiOnlyOrigin(origin)) return origin;
+  for (const candidate of [process.env["APP_URL"], process.env["WEB_URL"], process.env["BETTER_AUTH_URL"]]) {
+    const v = candidate?.trim().replace(/\/+$/, "");
+    if (v && !isApiOnlyOrigin(v) && !(IS_PRODUCTION && /localhost|127\.0\.0\.1/.test(v))) return v;
+  }
+  return IS_PRODUCTION ? "https://www.calmcoins.com" : "http://localhost:3000";
+}
+
+/** Rewrites a Better Auth link (built from BETTER_AUTH_URL) onto the public web app address. */
+export function toPublicLink(url: string, request?: Request | undefined): string {
+  const u = new URL(url);
+  // Rebuild on the public origin (editing .host in place would keep the old port, e.g. :4000).
+  return new URL(`${u.pathname}${u.search}${u.hash}`, `${publicAppOrigin(request)}/`).toString();
+}
+
+if (IS_PRODUCTION) {
+  const configured = process.env["BETTER_AUTH_URL"] ?? "";
+  if (/localhost|127\.0\.0\.1|:4000/.test(configured)) {
+    console.warn(
+      `⚠️  BETTER_AUTH_URL is "${configured}". It should be your website address (e.g. https://www.calmcoins.com) — ` +
+        "auth runs through the website. Email links are corrected automatically, but please update it."
+    );
+  }
+}
+
 export const auth = betterAuth({
   secret: process.env["BETTER_AUTH_SECRET"] ?? "calmcoins_production_super_secret_auth_key_minimum_32_chars_long",
   // Local dev defaults to the web app's origin so cookies work over plain http://localhost.
@@ -35,18 +82,7 @@ export const auth = betterAuth({
       verification: schema.verifications,
     },
   }),
-  trustedOrigins: [
-    process.env["WEB_URL"] ?? "https://calmcoins.com",
-    process.env["BETTER_AUTH_URL"] ?? "https://calmcoins.com",
-    "https://calmcoins.com",
-    "https://www.calmcoins.com",
-    "http://calmcoins.com",
-    "http://www.calmcoins.com",
-    "http://localhost:3000",
-    "http://localhost:3001",
-    "http://localhost:4000",
-    "http://api:4000",
-  ],
+  trustedOrigins: TRUSTED_ORIGINS,
   emailAndPassword: {
     enabled: true,
     autoSignIn: true,
@@ -60,7 +96,9 @@ export const auth = betterAuth({
     // Clicking the link signs the user straight in.
     autoSignInAfterVerification: true,
     expiresIn: VERIFICATION_LINK_HOURS * 60 * 60,
-    sendVerificationEmail: async ({ user, url }) => {
+    sendVerificationEmail: async ({ user, url }, request) => {
+      // Better Auth builds `url` from BETTER_AUTH_URL; point it at the public website instead.
+      url = toPublicLink(url, request);
       // Not awaited by the caller's response timing: a slow or failing email provider must not
       // reveal whether an address exists, and errors are logged instead of failing sign-up.
       void sendEmail(verificationEmail({ to: user.email, name: user.name, url, expiresHours: VERIFICATION_LINK_HOURS })).catch(

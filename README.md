@@ -85,7 +85,7 @@ The API reads variables from the process environment (there is no automatic `.en
 | `DATABASE_URL` | api | *(unset → PGlite)* | Postgres connection string. Neon/Supabase/RDS get SSL automatically. |
 | `PGLITE_DATA_DIR` | api | `packages/db/.pglite-data` | Where the embedded dev database lives. |
 | `BETTER_AUTH_SECRET` | api | dev fallback | **Required in production** (`openssl rand -hex 32`). |
-| `BETTER_AUTH_URL` | api | `http://localhost:3000` (dev) | Public URL the browser uses for auth. |
+| `BETTER_AUTH_URL` | api | `http://localhost:3000` (dev) | Your **website** address (e.g. `https://www.calmcoins.com`) — not the API host. Sign-in and email links go through the website. |
 | `WEB_URL` | api | `http://localhost:3000` | Allowed CORS origin. |
 | `API_PORT` / `API_HOST` | api | `4000` / `0.0.0.0` | |
 | `SUPERADMIN_EMAIL` | api | `admin@ledger.com` | Super Admin created on first start. |
