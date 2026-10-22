@@ -10,6 +10,9 @@ import { Logo } from "@/components/ui/kit";
 import { ThemeToggle } from "@/components/ThemeToggle";
 import { authClient } from "@/lib/auth-client";
 import { CheckInbox, VERIFY_CALLBACK_URL } from "@/components/CheckInbox";
+import { GoogleSignInButton } from "@/components/GoogleSignInButton";
+import { DemoButton } from "@/components/DemoButton";
+import { track } from "@/lib/analytics";
 
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
@@ -51,6 +54,7 @@ export default function SignupPage() {
 
     setLoading(true);
     setError(null);
+    track("signup_submitted");
 
     try {
       const { error: authError } = await authClient.signUp.email({
@@ -71,6 +75,7 @@ export default function SignupPage() {
       }
 
       // Accounts must be confirmed by email before first sign-in.
+      track("signup_completed");
       setSentTo(trimmedEmail);
       setSuccess(true);
     } catch (err: any) {
@@ -131,6 +136,12 @@ export default function SignupPage() {
               >
                 <AlertCircle className="mt-0.5 size-4 shrink-0" />
                 <p>{error}</p>
+              </div>
+            )}
+
+            {!success && (
+              <div className="mt-6">
+                <GoogleSignInButton label="Sign up with Google" />
               </div>
             )}
 
@@ -225,6 +236,13 @@ export default function SignupPage() {
               <Link href="/login" className="font-medium text-accent hover:underline">
                 Sign in
               </Link>
+            </p>
+            <p className="mt-2 text-center text-sm text-fg-2">
+              Just looking?{" "}
+              <DemoButton variant="link" className="font-medium">
+                Try the demo
+              </DemoButton>{" "}
+              — no sign-up needed.
             </p>
           </motion.div>
         </main>

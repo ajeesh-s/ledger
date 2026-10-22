@@ -27,6 +27,7 @@ import { toast } from "@/lib/toast";
 import { cn } from "@/lib/utils";
 import { LEDGER_CHANGED_EVENT } from "@/lib/use-ledger-refresh";
 import { ACCEPTED_EXTENSIONS, readStatementFile, StatementFileError, type Sheet } from "@/lib/import/read-file";
+import { track } from "@/lib/analytics";
 import {
   buildCategoryMemory,
   buildRows,
@@ -324,6 +325,7 @@ export default function ImportStatementPage() {
       setResult(res.data);
       setConfirmOpen(false);
       setStep("done");
+      track("statement_imported");
       window.dispatchEvent(new CustomEvent(LEDGER_CHANGED_EVENT));
       toast.success("Statement imported", `${res.data.created} transactions added to ${account.name}.`);
     } catch (err: any) {

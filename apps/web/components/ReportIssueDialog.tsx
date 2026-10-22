@@ -13,6 +13,7 @@ import { fetchApi } from "@/lib/api";
 import { toast } from "@/lib/toast";
 import { useTheme } from "@/lib/theme-context";
 import { focusFirstError } from "@/lib/validation";
+import { track } from "@/lib/analytics";
 import { Button } from "@/components/ui/button";
 import { Field, Input, Textarea } from "@/components/ui/input";
 import { SegmentedControl } from "@/components/ui/kit";
@@ -101,6 +102,7 @@ export function ReportIssueDialog({ open, onOpenChange }: { open: boolean; onOpe
         body: JSON.stringify({ type, title: t, description: d, pagePath: pathname, context }),
       });
       setSent(true);
+      track("issue_reported", type);
       setTitle("");
       setDescription("");
       window.dispatchEvent(new CustomEvent(ISSUE_REPORTED_EVENT));

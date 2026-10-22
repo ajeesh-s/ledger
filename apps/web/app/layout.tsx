@@ -3,6 +3,8 @@ import type { Metadata, Viewport } from "next";
 import { Geist, Geist_Mono } from "next/font/google";
 import { ThemeProvider } from "@/lib/theme-context";
 import { ToastContainer } from "@/components/ToastContainer";
+import { Analytics } from "@/components/Analytics";
+import { SITE_DESCRIPTION, SITE_NAME, SITE_URL } from "@/lib/site";
 
 const geistSans = Geist({
   variable: "--font-geist-sans",
@@ -15,18 +17,48 @@ const geistMono = Geist_Mono({
 });
 
 export const metadata: Metadata = {
+  metadataBase: new URL(SITE_URL),
   title: {
     template: "%s · Calm Coins",
-    default: "Calm Coins — Personal Finance & Payday Budgeting",
+    default: "Calm Coins — Free payday-to-payday budgeting app",
   },
-  description:
-    "Calm Coins helps you track spending, plan budgets around your payday, and manage your money calmly — without connecting to your bank.",
+  description: SITE_DESCRIPTION,
+  applicationName: SITE_NAME,
+  keywords: [
+    "budgeting app",
+    "free budget app",
+    "paycheck to paycheck budget",
+    "payday budget",
+    "envelope budgeting",
+    "zero-based budget",
+    "YNAB alternative",
+    "Mint alternative",
+    "debt snowball",
+    "safe to spend",
+  ],
+  alternates: { canonical: "/" },
+  openGraph: {
+    type: "website",
+    siteName: SITE_NAME,
+    url: "/",
+    title: "Calm Coins — Free payday-to-payday budgeting",
+    description: SITE_DESCRIPTION,
+    locale: "en_US",
+  },
+  twitter: {
+    card: "summary_large_image",
+    title: "Calm Coins — Free payday-to-payday budgeting",
+    description: SITE_DESCRIPTION,
+  },
   icons: {
     icon: "/favicon.svg",
     shortcut: "/favicon-32.png",
     apple: "/apple-touch-icon-180.png",
   },
-  metadataBase: new URL(process.env["NEXT_PUBLIC_APP_URL"] ?? "http://localhost:3000"),
+  formatDetection: { telephone: false },
+  ...(process.env["NEXT_PUBLIC_GOOGLE_SITE_VERIFICATION"]
+    ? { verification: { google: process.env["NEXT_PUBLIC_GOOGLE_SITE_VERIFICATION"] } }
+    : {}),
 };
 
 export const viewport: Viewport = {
@@ -54,6 +86,7 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
           <ToastContainer />
           {children}
         </ThemeProvider>
+        <Analytics />
       </body>
     </html>
   );

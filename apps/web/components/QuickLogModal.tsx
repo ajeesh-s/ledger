@@ -22,6 +22,7 @@ import { ArrowDownLeft, ArrowUpRight, Coffee, Utensils, ShoppingCart, Bus, Fuel,
 import { useCurrency } from "@/lib/currency-context";
 import { currencyExponent, format, fromMinorUnits, getCurrencyInfo } from "@ledger/core";
 import { checkAmount, checkDate, focusFirstError } from "@/lib/validation";
+import { track } from "@/lib/analytics";
 
 type Errors = Record<string, string | undefined>;
 const FIELD_IDS: Record<string, string> = {
@@ -196,6 +197,7 @@ export function QuickLogModal({ open, onOpenChange, onSuccess }: QuickLogModalPr
       setErrors({});
       if (onSuccess) onSuccess();
       window.dispatchEvent(new CustomEvent("ledger:transaction-logged"));
+      track("transaction_logged", "quick_log");
     } catch (err: any) {
       toast.error(err.message || "Couldn't save the transaction");
     } finally {

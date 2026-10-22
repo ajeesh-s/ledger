@@ -4,6 +4,7 @@ import type { FastifyInstance } from "fastify";
 import { db, users, userModules, userSubscriptions, transactions, ledgerAccounts, categories, issueReports, eq, and, or, desc, sql } from "@ledger/db";
 import { ISSUE_PRIORITIES, ISSUE_STATUSES, ISSUE_TYPES } from "./issues.js";
 import { parseBody } from "./validation.js";
+import { isDemoEmail } from "./demo.js";
 import { requireAuth, type AuthenticatedRequest } from "../../middleware/auth.js";
 import { z } from "zod";
 
@@ -40,7 +41,8 @@ export async function adminRoutes(app: FastifyInstance) {
     const authReq = req as AuthenticatedRequest;
     if (!ensureAdmin(authReq, reply)) return;
 
-    const allUsers = await db.select().from(users);
+    // Throwaway "Try the demo" accounts are not real users.
+    const allUsers = (await db.select().from(users)).filter((u: any) => !isDemoEmail(u.email));
     const allTx = await db.select().from(transactions);
     const allAccounts = await db.select().from(ledgerAccounts);
     const allSubs = await db.select().from(userSubscriptions);
@@ -71,7 +73,8 @@ export async function adminRoutes(app: FastifyInstance) {
     const authReq = req as AuthenticatedRequest;
     if (!ensureAdmin(authReq, reply)) return;
 
-    const allUsers = await db.select().from(users);
+    // Throwaway "Try the demo" accounts are not real users.
+    const allUsers = (await db.select().from(users)).filter((u: any) => !isDemoEmail(u.email));
     const allModules = await db.select().from(userModules);
     const allSubs = await db.select().from(userSubscriptions);
 

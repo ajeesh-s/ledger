@@ -17,6 +17,7 @@ import { DonationTiers } from "@/components/Support";
 import { Skeleton } from "@/components/ui/kit";
 import { toast } from "@/lib/toast";
 import { cn } from "@/lib/utils";
+import { track } from "@/lib/analytics";
 import {
   DONATION_CURRENCY,
   PAYPAL_BUTTONS_ENABLED,
@@ -219,6 +220,7 @@ function PayPalArea({ value, onPaid }: { value: number; onPaid: (name?: string) 
         onApprove={async (_data, actions) => {
           const details = await actions.order?.capture();
           onPaid(details?.payer?.name?.given_name);
+          track("donate_clicked", "paypal_paid");
           toast.success("Donation received", "Thank you for supporting Calm Coins!");
         }}
         onCancel={() => toast.info("Donation cancelled", "No money was taken.")}
@@ -234,6 +236,7 @@ function PayPalArea({ value, onPaid }: { value: number; onPaid: (name?: string) 
 function PayPalMeButton({ value }: { value: number }) {
   return (
     <a
+      onClick={() => track("donate_clicked", "paypal_me")}
       href={paypalMeUrl(value)}
       target="_blank"
       rel="noopener noreferrer"

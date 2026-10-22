@@ -8,7 +8,7 @@ import rateLimit from "@fastify/rate-limit";
 import { toNodeHandler } from "better-auth/node";
 import { errorHandler } from "./plugins/error-handler";
 import { v1Routes } from "./routes/v1/index";
-import { auth } from "./auth";
+import { auth, GOOGLE_SIGN_IN_ENABLED } from "./auth";
 import { seed } from "@ledger/db";
 
 // Ensure BigInt values serialize to JSON strings safely
@@ -29,7 +29,9 @@ export async function buildApp() {
   }
 
   const app = Fastify({
-    trustProxy: true,
+    // Only believe X-Forwarded-For from our own reverse proxies (Traefik, the web container) on
+    // private networks; otherwise anyone could spoof their IP and dodge rate limits.
+    trustProxy: process.env["TRUST_PROXY"]?.trim() || "loopback,linklocal,uniquelocal",
     logger: {
       level: process.env["LOG_LEVEL"] ?? "info",
     },
@@ -138,6 +140,9 @@ export async function buildApp() {
   });
 
   // ─── API v1 routes ────────────────────────────────────────────────────────
+  // Public, non-sensitive feature switches for the sign-in pages.
+  app.get("/v1/auth-config", async () => ({ data: { googleSignIn: GOOGLE_SIGN_IN_ENABLED } }));
+
   await app.register(v1Routes, { prefix: "/v1" });
 
   return app;

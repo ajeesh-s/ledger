@@ -4,6 +4,7 @@ import type { FastifyInstance } from "fastify";
 import { db, users, userModules, ledgerAccounts, eq, and } from "@ledger/db";
 import { requireAuth, type AuthenticatedRequest } from "../../middleware/auth.js";
 import { z } from "zod";
+import { isDemoEmail } from "./demo.js";
 import { currencyField, intField, minorField, nameField, parseBody } from "./validation.js";
 
 const UpdateUserSchema = z.object({
@@ -67,6 +68,8 @@ export async function usersRoutes(app: FastifyInstance) {
         paydayAnchorDay: user.paydayAnchorDay,
         baselineIncomeMinor: user.baselineIncomeMinor ? user.baselineIncomeMinor.toString() : "0",
         tourCompleted: !!user.tourCompletedAt,
+        // Throwaway "Try the demo" account (deleted after 24 h).
+        isDemo: isDemoEmail(user.email),
         modules: computedModules,
       },
     };

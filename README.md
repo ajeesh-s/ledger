@@ -94,10 +94,16 @@ The API reads variables from the process environment (there is no automatic `.en
 | `BREVO_API_KEY` | api | — | Brevo API key (`xkeysib-…`). When set, verification emails are sent through Brevo. |
 | `EMAIL_PROVIDER` | api | `console` without a key | `brevo` or `console` (console prints emails and their links to the API log). |
 | `EMAIL_FROM` / `EMAIL_FROM_NAME` | api | `noreply@calmcoins.com` / `Calm Coins` | Sender — must be verified in Brevo. |
+| `GOOGLE_CLIENT_ID` / `GOOGLE_CLIENT_SECRET` | api | — | Turns on "Continue with Google" (see [Google sign-in](#google-sign-in)). The button is hidden while unset. |
+| `TRUST_PROXY` | api | `loopback,linklocal,uniquelocal` | Which proxies may set `X-Forwarded-For` (client IP for rate limits). The default trusts only private networks (Traefik/Docker). |
 | `LOG_LEVEL` | api | `info` | |
 | `API_INTERNAL_URL` | web (server) | `http://localhost:4000` dev / `http://api:4000` prod | Target of the `/v1` and `/api/auth` rewrites. |
 | `NEXT_PUBLIC_API_URL` | web (build) | — | Public API URL (build-time). |
-| `NEXT_PUBLIC_APP_URL` | web (build) | `http://localhost:3000` | Used for metadata. |
+| `NEXT_PUBLIC_APP_URL` | web (build) | `https://www.calmcoins.com` in prod | Canonical site address for SEO metadata, sitemap and link previews. |
+| `NEXT_PUBLIC_CONTACT_EMAIL` | web (build) | `support@calmcoins.com` | Shown on the privacy and terms pages. |
+| `NEXT_PUBLIC_UMAMI_SRC` / `NEXT_PUBLIC_UMAMI_WEBSITE_ID` | web (build) | — | Optional cookie-less [Umami](https://umami.is) analytics. Nothing loads while unset. |
+| `NEXT_PUBLIC_UMAMI_DOMAINS` | web (build) | — | Optional: only count visits on these hostnames (e.g. `www.calmcoins.com`). |
+| `NEXT_PUBLIC_GOOGLE_SITE_VERIFICATION` | web (build) | — | Google Search Console verification code (HTML-tag method). |
 | `NEXT_PUBLIC_PAYPAL_CLIENT_ID` | web (build) | `test` sandbox in dev, unset in prod | PayPal **Live** REST client ID for in-page donation buttons. |
 | `NEXT_PUBLIC_PAYPAL_ME_LINK` | web (build) | `https://paypal.me/ajeeshsathyan` | PayPal.me page used as fallback and direct link. |
 | `NEXT_PUBLIC_DONATE_URL` | web (build) | *(unset → PayPal.me link)* | Optional override for plain donate links (Ko-fi, Buy Me a Coffee…). |
@@ -161,6 +167,32 @@ Accounts that existed before verification was introduced were marked verified **
 
 ---
 
+## Google sign-in
+
+Optional "Continue with Google" on the sign-in and sign-up pages (Better Auth social provider). Google accounts arrive already verified, so they skip the email step.
+
+1. [Google Cloud Console](https://console.cloud.google.com/apis/credentials) → **Create credentials → OAuth client ID** → *Web application*.
+2. **Authorised JavaScript origins:** `https://www.calmcoins.com`. **Authorised redirect URI:** `https://www.calmcoins.com/api/auth/callback/google` (it is built from `BETTER_AUTH_URL`, so that must be the website address).
+3. Set `GOOGLE_CLIENT_ID` and `GOOGLE_CLIENT_SECRET` on the **api** service and redeploy. The web app asks `GET /v1/auth-config` whether to show the button, so no web rebuild is needed.
+4. On the OAuth consent screen, publish the app ("In production"), otherwise only test users can sign in.
+
+---
+
+## Try the demo
+
+"Try the demo" (landing page, sign-in/sign-up pages, tool pages) calls `POST /v1/demo`, which creates a throwaway account on the reserved `@demo.calmcoins.invalid` domain, fills it with a month of realistic sample data and signs the visitor in. Demo accounts can't change their email or password, are hidden from the Backoffice user list and stats, and are deleted with all their data 24 hours after creation (checked on startup and hourly). Code: [`apps/api/src/routes/v1/demo.ts`](apps/api/src/routes/v1/demo.ts).
+
+---
+
+## SEO, public tools and analytics
+
+- **Public pages:** `/`, `/tools` with the free [debt payoff calculator](apps/web/app/tools/debt-payoff-calculator) and [safe-to-spend calculator](apps/web/app/tools/safe-to-spend-calculator) (no sign-in, built on `@ledger/core`), `/donate`, `/privacy`, `/terms`. Each has its own title, description, canonical URL and Open Graph tags; tools add FAQ structured data and the landing page adds `WebApplication` data.
+- **Generated files:** `robots.txt` (keeps the app and API out of search results), `sitemap.xml`, `manifest.webmanifest` and the social preview image (`opengraph-image`). The signed-in app is `noindex`.
+- **Search Console:** add the property for `https://www.calmcoins.com`, choose the HTML-tag method, put the code in `NEXT_PUBLIC_GOOGLE_SITE_VERIFICATION`, rebuild the web app, verify, then submit `https://www.calmcoins.com/sitemap.xml`.
+- **Analytics (optional, Umami):** cookie-less, so no consent banner is needed. Either use Umami Cloud's free tier or deploy Umami as a Coolify one-click service, add the website, and set `NEXT_PUBLIC_UMAMI_SRC` (the `script.js` URL) and `NEXT_PUBLIC_UMAMI_WEBSITE_ID` as web build variables. Besides page views, [`lib/analytics.ts`](apps/web/lib/analytics.ts) sends a few anonymous events (`signup_submitted`, `signup_completed`, `email_verified`, `demo_started`, `transaction_logged`, `statement_imported`, `tour_completed`/`tour_skipped`, `donate_clicked`, `issue_reported`, `tool_used`). No amounts, names or emails are ever sent.
+
+---
+
 ## Issue reports
 
 - **Users:** `POST /v1/issues` (type `bug` | `confusing` | `idea`, title 3–120 chars, details 10–5000 chars, page path, a small allow-listed device context) — limited to 10 reports per 15 minutes; `GET /v1/issues/mine` lists their own reports with status and the admin's reply.
@@ -199,4 +231,4 @@ Calm Coins is free; donations keep it running. Payments use **PayPal** (the same
 - **Coolify (recommended):** [coolify_deployment_guide.md](coolify_deployment_guide.md)
 - **Plain VPS with Docker Compose + Nginx:** [production_deployment_guide.md](production_deployment_guide.md) and [`deploy.sh`](deploy.sh)
 
-Before the first production start, set at least: `BETTER_AUTH_SECRET`, `BETTER_AUTH_URL`, `WEB_URL`, `SUPERADMIN_EMAIL`, `SUPERADMIN_PASSWORD`, strong `POSTGRES_*` credentials, and for in-page PayPal donations `NEXT_PUBLIC_PAYPAL_CLIENT_ID` (web build argument).
+Before the first production start, set at least: `BETTER_AUTH_SECRET`, `BETTER_AUTH_URL`, `WEB_URL`, `SUPERADMIN_EMAIL`, `SUPERADMIN_PASSWORD`, strong `POSTGRES_*` credentials, and for in-page PayPal donations `NEXT_PUBLIC_PAYPAL_CLIENT_ID` (web build argument). Optional: `GOOGLE_CLIENT_ID`/`GOOGLE_CLIENT_SECRET`, the Umami variables and `NEXT_PUBLIC_GOOGLE_SITE_VERIFICATION`.

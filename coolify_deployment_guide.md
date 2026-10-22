@@ -49,12 +49,24 @@ BREVO_API_KEY=xkeysib-your-key
 EMAIL_FROM=noreply@yourdomain.com
 EMAIL_FROM_NAME=Calm Coins
 
+# Optional "Continue with Google" (redirect URI: https://www.yourdomain.com/api/auth/callback/google)
+GOOGLE_CLIENT_ID=
+GOOGLE_CLIENT_SECRET=
+
 # Frontend (baked in at build time)
 NEXT_PUBLIC_API_URL=https://api.yourdomain.com
 # PayPal donations: Live REST client ID (developer.paypal.com → Apps & Credentials).
 # Empty = donors use the PayPal.me link instead of in-page buttons.
 NEXT_PUBLIC_PAYPAL_CLIENT_ID=
 NEXT_PUBLIC_PAYPAL_ME_LINK=https://paypal.me/yourname
+# Canonical site address for SEO, sitemap and link previews
+NEXT_PUBLIC_APP_URL=https://www.yourdomain.com
+NEXT_PUBLIC_CONTACT_EMAIL=support@yourdomain.com
+# Optional: Umami analytics (cookie-less) and Google Search Console
+NEXT_PUBLIC_UMAMI_SRC=
+NEXT_PUBLIC_UMAMI_WEBSITE_ID=
+NEXT_PUBLIC_UMAMI_DOMAINS=www.yourdomain.com
+NEXT_PUBLIC_GOOGLE_SITE_VERIFICATION=
 ```
 
 Generate the secret with `openssl rand -hex 32`. `BETTER_AUTH_SECRET` and `SUPERADMIN_PASSWORD` are required in production.

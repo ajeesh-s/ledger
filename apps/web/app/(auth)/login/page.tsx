@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { motion } from "framer-motion";
@@ -11,6 +11,8 @@ import { Logo } from "@/components/ui/kit";
 import { ThemeToggle } from "@/components/ThemeToggle";
 import { authClient } from "@/lib/auth-client";
 import { CheckInbox } from "@/components/CheckInbox";
+import { GoogleSignInButton } from "@/components/GoogleSignInButton";
+import { DemoButton } from "@/components/DemoButton";
 
 const IS_DEV = process.env.NODE_ENV !== "production";
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
@@ -32,6 +34,14 @@ export default function LoginPage() {
   const [error, setError] = useState<string | null>(null);
   // Set when the account exists but its email hasn't been confirmed yet.
   const [unverifiedEmail, setUnverifiedEmail] = useState<string | null>(null);
+
+  // Google sends people back here with ?error=… if they cancel or something goes wrong.
+  useEffect(() => {
+    if (new URLSearchParams(window.location.search).get("error")) {
+      // eslint-disable-next-line react-hooks/set-state-in-effect
+      setError("Google sign-in didn't finish. Please try again, or sign in with your email.");
+    }
+  }, []);
   const [fieldErrors, setFieldErrors] = useState<{ email?: string | undefined; password?: string | undefined }>({});
 
   /**
@@ -146,6 +156,12 @@ export default function LoginPage() {
               </div>
             )}
 
+            {!unverifiedEmail && (
+              <div className="mt-6">
+                <GoogleSignInButton />
+              </div>
+            )}
+
             <form className={unverifiedEmail ? "hidden" : "mt-6 space-y-4"} onSubmit={handleFormSubmit} noValidate>
               <Field label="Email" htmlFor="login-email" error={fieldErrors.email}>
                 <Input
@@ -216,6 +232,13 @@ export default function LoginPage() {
               <Link href="/signup" className="font-medium text-accent hover:underline">
                 Create an account
               </Link>
+            </p>
+            <p className="mt-2 text-center text-sm text-fg-2">
+              Just looking?{" "}
+              <DemoButton variant="link" className="font-medium">
+                Try the demo
+              </DemoButton>{" "}
+              — no sign-up needed.
             </p>
 
             {/* Quick login personas — DEV ONLY */}

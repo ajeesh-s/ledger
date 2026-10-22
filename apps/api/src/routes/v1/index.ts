@@ -12,9 +12,11 @@ import { subscriptionsRoutes } from "./subscriptions.js";
 import { dashboardRoutes } from "./dashboard.js";
 import { adminRoutes } from "./admin.js";
 import { issuesRoutes } from "./issues.js";
+import { demoRoutes, registerDemoGuards } from "./demo.js";
 
 export async function v1Routes(app: FastifyInstance) {
   app.get("/", async () => ({ version: "1.0.0", status: "ok" }));
+  registerDemoGuards(app);
   await app.register(dashboardRoutes, { prefix: "/dashboard" });
   await app.register(usersRoutes, { prefix: "/users" });
   await app.register(settingsRoutes, { prefix: "/settings" });
@@ -27,4 +29,6 @@ export async function v1Routes(app: FastifyInstance) {
   await app.register(subscriptionsRoutes, { prefix: "/subscriptions" });
   await app.register(adminRoutes, { prefix: "/admin" });
   await app.register(issuesRoutes, { prefix: "/issues" });
+  // Public (no auth): "Try the demo — no sign-up". Rate-limited per IP.
+  await app.register(demoRoutes, { prefix: "/demo" });
 }

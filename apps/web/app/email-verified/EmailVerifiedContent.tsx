@@ -12,6 +12,8 @@ import { Button } from "@/components/ui/button";
 import { Field, Input } from "@/components/ui/input";
 import { ThemeToggle } from "@/components/ThemeToggle";
 import { CheckInbox } from "@/components/CheckInbox";
+import { useEffect } from "react";
+import { track } from "@/lib/analytics";
 
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
@@ -23,6 +25,10 @@ export function EmailVerifiedContent() {
   const [resendFor, setResendFor] = useState<string | null>(null);
 
   const expired = error === "TOKEN_EXPIRED" || error === "token_expired";
+
+  useEffect(() => {
+    if (!error) track("email_verified");
+  }, [error]);
 
   return (
     <div className="flex min-h-dvh flex-col bg-bg px-4 py-5 text-fg sm:px-8">

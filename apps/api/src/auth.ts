@@ -68,6 +68,11 @@ if (IS_PRODUCTION) {
   }
 }
 
+/** "Sign in with Google" is on only when both credentials are configured. */
+export const GOOGLE_SIGN_IN_ENABLED = Boolean(
+  process.env["GOOGLE_CLIENT_ID"]?.trim() && process.env["GOOGLE_CLIENT_SECRET"]?.trim()
+);
+
 export const auth = betterAuth({
   secret: process.env["BETTER_AUTH_SECRET"] ?? "calmcoins_production_super_secret_auth_key_minimum_32_chars_long",
   // Local dev defaults to the web app's origin so cookies work over plain http://localhost.
@@ -83,6 +88,19 @@ export const auth = betterAuth({
     },
   }),
   trustedOrigins: TRUSTED_ORIGINS,
+  ...(GOOGLE_SIGN_IN_ENABLED
+    ? {
+        socialProviders: {
+          google: {
+            clientId: process.env["GOOGLE_CLIENT_ID"]!.trim(),
+            clientSecret: process.env["GOOGLE_CLIENT_SECRET"]!.trim(),
+            // Google must return to the website (which forwards /api/auth/* to the API), whatever BETTER_AUTH_URL says.
+            redirectURI: `${publicAppOrigin()}/api/auth/callback/google`,
+            prompt: "select_account" as const,
+          },
+        },
+      }
+    : {}),
   emailAndPassword: {
     enabled: true,
     autoSignIn: true,

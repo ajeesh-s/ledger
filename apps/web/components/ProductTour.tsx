@@ -30,6 +30,7 @@ import {
   type LucideIcon,
 } from "lucide-react";
 import { cn } from "@/lib/utils";
+import { track } from "@/lib/analytics";
 
 export interface TourStep {
   id: string;
@@ -281,6 +282,7 @@ export function ProductTour({ open, onClose }: { open: boolean; onClose: (comple
 
   const finish = React.useCallback(
     (completed: boolean) => {
+      track(completed ? "tour_completed" : "tour_skipped");
       onClose(completed);
     },
     [onClose]

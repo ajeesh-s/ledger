@@ -27,6 +27,8 @@ import { Badge } from "@/components/ui/badge";
 import { Logo, IconTile, ProgressBar, SegmentedControl, RevealOnScroll } from "@/components/ui/kit";
 import { ThemeToggle } from "@/components/ThemeToggle";
 import { DonateButton, DonationTiers } from "@/components/Support";
+import { DemoButton } from "@/components/DemoButton";
+import { SITE_DESCRIPTION, SITE_NAME, SITE_URL } from "@/lib/site";
 import { cn } from "@/lib/utils";
 
 type PreviewTab = "overview" | "budget" | "debt" | "subs";
@@ -38,6 +40,7 @@ const navLinks = [
   { href: "#how-it-works", label: "How it works" },
   { href: "#why-calm", label: "Why Calm Coins" },
   { href: "#free", label: "It's free" },
+  { href: "/tools", label: "Free tools" },
 ];
 
 const features: { icon: LucideIcon; tone: "primary" | "gold" | "positive" | "info" | "neutral" | "warning"; title: string; body: string; href: Route; cta: string }[] = [
@@ -132,11 +135,24 @@ const faqs = [
   },
 ];
 
+/** Tells search engines this is a free web app (eligible for rich results). */
+const APP_JSON_LD = {
+  "@context": "https://schema.org",
+  "@type": "WebApplication",
+  name: SITE_NAME,
+  url: SITE_URL,
+  description: SITE_DESCRIPTION,
+  applicationCategory: "FinanceApplication",
+  operatingSystem: "Any (web browser)",
+  offers: { "@type": "Offer", price: "0", priceCurrency: "USD" },
+};
+
 export default function HomePage() {
   const [activeTab, setActiveTab] = useState<PreviewTab>("overview");
 
   return (
     <div className="min-h-dvh bg-bg text-fg">
+      <script type="application/ld+json" dangerouslySetInnerHTML={{ __html: JSON.stringify(APP_JSON_LD) }} />
       {/* ── Nav ───────────────────────────────────────────────────── */}
       <header className="sticky top-0 z-40 border-b border-line bg-bg/85 backdrop-blur-md">
         <div className={cn(container, "flex h-16 items-center justify-between gap-3")}>
@@ -196,11 +212,12 @@ export default function HomePage() {
                   <ArrowRight />
                 </Link>
               </Button>
-              <Button size="lg" variant="outline" asChild>
-                <Link href="/login">Sign in</Link>
-              </Button>
+              <DemoButton size="lg" variant="outline" />
             </div>
-            <ul className="mt-8 flex flex-wrap justify-center gap-x-5 gap-y-2 text-[13px] text-fg-2 lg:justify-start">
+            <p className="mt-3 text-[13px] text-fg-3">
+              No sign-up needed: explore a demo with sample data. It&apos;s deleted after 24 hours.
+            </p>
+            <ul className="mt-6 flex flex-wrap justify-center gap-x-5 gap-y-2 text-[13px] text-fg-2 lg:justify-start">
               {["No credit card required", "Multi-currency", "Private by design"].map((t) => (
                 <li key={t} className="flex items-center gap-1.5">
                   <Check className="size-4 text-positive" />
@@ -442,15 +459,18 @@ export default function HomePage() {
                   <ArrowRight />
                 </Link>
               </Button>
-              <Button
+              <DemoButton
                 size="lg"
                 variant="ghost"
-                asChild
                 className="text-white ring-1 ring-white/25 hover:bg-white/10 hover:text-white"
-              >
-                <Link href="/login">Sign in</Link>
-              </Button>
+              />
             </div>
+            <p className="mt-4 text-[13px] text-white/70">
+              The demo needs no sign-up. Already have an account?{" "}
+              <Link href="/login" className="font-medium text-white underline underline-offset-4 hover:text-gold">
+                Sign in
+              </Link>
+            </p>
           </div>
         </section>
       </main>
@@ -467,14 +487,12 @@ export default function HomePage() {
               [
                 ["/login", "Sign in"],
                 ["/signup", "Create account"],
-                ["/dashboard", "Dashboard"],
-                ["/budget", "Budget"],
-                ["/debts", "Debt snowball"],
-                ["/subscriptions", "Subscriptions"],
-                ["/insights", "Insights"],
-                ["/accounts", "Accounts"],
-                ["/settings", "Settings"],
+                ["/tools", "Free tools"],
+                ["/tools/debt-payoff-calculator", "Debt payoff calculator"],
+                ["/tools/safe-to-spend-calculator", "Safe-to-spend calculator"],
                 ["/donate", "Donate"],
+                ["/privacy", "Privacy"],
+                ["/terms", "Terms"],
               ] as [Route, string][]
             ).map(([href, label]) => (
               <Link key={href} href={href} className="py-1 text-fg-2 transition-colors hover:text-fg">

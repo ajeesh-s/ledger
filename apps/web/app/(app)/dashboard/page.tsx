@@ -63,7 +63,7 @@ export default function DashboardPage() {
   const [data, setData] = useState<any | null>(null);
   const [recent, setRecent] = useState<any[]>([]);
   const [categories, setCategories] = useState<any[]>([]);
-  const [timeframe, setTimeframe] = useState<TimeframeOption>("this_month");
+  const [timeframe, setTimeframe] = useState<TimeframeOption>("payday_cycle");
   const [customStartDate, setCustomStartDate] = useState("");
   const [customEndDate, setCustomEndDate] = useState("");
   const [rangeErrors, setRangeErrors] = useState<{ start?: string | undefined; end?: string | undefined }>({});

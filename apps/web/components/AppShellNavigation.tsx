@@ -37,6 +37,7 @@ import { ThemeToggle } from "@/components/ThemeToggle";
 import { QuickLogModal } from "@/components/QuickLogModal";
 import { SupportNudge } from "@/components/Support";
 import { ReportIssueDialog } from "@/components/ReportIssueDialog";
+import { DemoBanner } from "@/components/DemoBanner";
 import { ProductTour, TOUR_SEEN_KEY } from "@/components/ProductTour";
 import { Logo } from "@/components/ui/kit";
 import { Dialog, DialogContent, DialogTitle } from "@/components/ui/dialog";
@@ -87,6 +88,8 @@ interface Me {
   name?: string;
   email?: string;
   role?: string;
+  /** Throwaway "Try the demo" account (sample data, deleted after 24 hours). */
+  isDemo?: boolean;
 }
 
 export function AppShellNavigation({ children }: { children: React.ReactNode }) {
@@ -100,6 +103,8 @@ export function AppShellNavigation({ children }: { children: React.ReactNode }) 
   const [tourOpen, setTourOpen] = React.useState(false);
   const [reportOpen, setReportOpen] = React.useState(false);
   const [openIssues, setOpenIssues] = React.useState<number | undefined>(undefined);
+  // Set while a demo visitor heads to /signup, so signing the demo out doesn't bounce them to /login.
+  const leavingDemoRef = React.useRef(false);
   const openReport = () => {
     setMoreOpen(false);
     setReportOpen(true);
@@ -113,6 +118,7 @@ export function AppShellNavigation({ children }: { children: React.ReactNode }) 
       .catch((err: { status?: number }) => {
         // Signed out (or session expired) → back to sign in.
         if (err?.status === 401) {
+          if (leavingDemoRef.current) return;
           router.replace(`/login?next=${encodeURIComponent(pathname)}` as Route);
           return;
         }
@@ -218,7 +224,8 @@ export function AppShellNavigation({ children }: { children: React.ReactNode }) 
   };
 
   const displayName = me?.name || session?.user?.name || "Your account";
-  const displayEmail = me?.email || session?.user?.email || "";
+  // Demo accounts have a generated address that means nothing to the visitor.
+  const displayEmail = me?.isDemo ? "Demo account" : me?.email || session?.user?.email || "";
   const initials =
     displayName
       .split(" ")
@@ -353,6 +360,7 @@ export function AppShellNavigation({ children }: { children: React.ReactNode }) 
       <div className="lg:pl-64">
         <main className="mx-auto w-full max-w-6xl px-4 pb-[calc(6.5rem+env(safe-area-inset-bottom))] pt-6 sm:px-6 lg:px-10 lg:pb-12 lg:pt-10">
           {/* Keyed by route so each page's sections replay their staggered entrance. */}
+          {me?.isDemo && <DemoBanner className="mb-6" onLeaving={() => (leavingDemoRef.current = true)} />}
           <div key={pathname} className="page-stagger">
             {children}
           </div>

@@ -5,6 +5,8 @@ import { describe, expect, it, beforeAll, afterAll } from "vitest";
 import { buildApp } from "./app.js";
 import { testOutbox } from "./email/email.js";
 import { toPublicLink } from "./auth.js";
+import { cleanupDemoUsers } from "./routes/v1/demo.js";
+import { db, users, sql, eq } from "@ledger/db";
 import type { FastifyInstance } from "fastify";
 
 describe("Fastify API Route Unit Tests (Super Admin)", () => {
@@ -702,6 +704,147 @@ describe("Fastify API Route Unit Tests (Super Admin)", () => {
       expect(top.json().data.parentId).toBeNull();
     });
   });
+
+  describe("demo mode", () => {
+    let ipCounter = 0;
+    const startDemo = (payload: unknown = {}) =>
+      app.inject({ method: "POST", url: "/v1/demo", payload: payload as any, remoteAddress: `10.9.0.${++ipCounter}` });
+    const as = (email: string) => (method: "GET" | "POST" | "PATCH", url: string, payload?: unknown) =>
+      app.inject({ method, url, headers: { "x-user-email": email }, ...(payload ? { payload: payload as any } : {}) });
+    const newestDemoEmail = async () => {
+      const rows = await db.execute(
+        sql`SELECT email FROM users WHERE email LIKE '%@demo.calmcoins.invalid' ORDER BY created_at DESC LIMIT 1`
+      );
+      return ((rows as any).rows ?? rows)[0].email as string;
+    };
+    const countRows = async (table: string, userId: string) => {
+      const r = await db.execute(sql.raw(`SELECT count(*)::int AS n FROM ${table} WHERE user_id = '${userId}'`));
+      return Number(((r as any).rows ?? r)[0].n);
+    };
+    const USER_TABLES = [
+      "sessions", "auth_accounts", "ledger_accounts", "categories", "transactions", "budget_periods", "debts",
+      "debt_plans", "debt_payments", "user_subscriptions", "user_modules", "issue_reports", "insights",
+      "idempotency_keys", "goals", "sinking_funds",
+    ];
+
+    it("POST /v1/demo creates a signed-in demo account with sample data", async () => {
+      const started = Date.now();
+      const res = await startDemo({ currency: "EUR" });
+      expect(res.statusCode).toBe(200);
+      expect(res.json()).toEqual({ data: { ok: true } });
+      expect(Date.now() - started).toBeLessThan(2000);
+      expect(res.headers["x-ratelimit-limit"]).toBeDefined();
+      const cookies = ([] as string[]).concat((res.headers["set-cookie"] as string | string[] | undefined) ?? []);
+      expect(cookies.some((c) => /session_token=[^;]+/.test(c))).toBe(true);
+
+      // The cookie is a real Better Auth session.
+      const token = cookies.find((c) => c.includes("session_token="))!.split(";")[0]!;
+      const session = await app.inject({ method: "GET", url: "/api/auth/get-session", headers: { cookie: token } });
+      expect(session.json()?.user?.email).toMatch(/^demo-[0-9a-f]+@demo\.calmcoins\.invalid$/);
+
+      const demo = as(session.json().user.email);
+      const me = (await demo("GET", "/v1/users/me")).json().data;
+      expect(me).toMatchObject({ isDemo: true, role: "user", baseCurrency: "EUR", paydayAnchorDay: 25, tourCompleted: false, name: "Demo user" });
+
+      expect((await demo("GET", "/v1/accounts")).json().data.length).toBeGreaterThanOrEqual(2);
+      const txs = (await demo("GET", "/v1/transactions?limit=500")).json().data;
+      expect(txs.length).toBeGreaterThan(30);
+      expect(txs.every((t: { currency: string }) => t.currency === "EUR")).toBe(true);
+      expect((await demo("GET", "/v1/debts")).json().data).toHaveLength(2);
+      expect((await demo("GET", "/v1/subscriptions")).json().data.length).toBeGreaterThanOrEqual(3);
+      const period = (await demo("GET", "/v1/budget/periods/current")).json().data;
+      const allocs = (await demo("GET", `/v1/budget/allocations?periodId=${period.id}`)).json().data;
+      expect(allocs.length).toBeGreaterThan(5);
+
+      // Real accounts are not demos.
+      expect((await as(adminEmail)("GET", "/v1/users/me")).json().data.isDemo).toBe(false);
+    });
+
+    it("rejects unknown currencies and gives each visitor a separate demo", async () => {
+      const bad = await startDemo({ currency: "XYZ" });
+      expect(bad.statusCode).toBe(400);
+      expect(bad.json().error.message).toMatch(/Pick one of/);
+      await startDemo();
+      const a = await newestDemoEmail();
+      await startDemo();
+      const b = await newestDemoEmail();
+      expect(a).not.toBe(b);
+      expect((await as(b)("GET", "/v1/users/me")).json().data.baseCurrency).toBe("USD");
+    });
+
+    it("rate-limits demos per IP with a friendly message", async () => {
+      let res;
+      for (let i = 0; i < 100; i++) {
+        res = await app.inject({ method: "POST", url: "/v1/demo", payload: { currency: "XYZ" }, remoteAddress: "10.9.9.9" });
+        if (res.statusCode === 429) break;
+      }
+      expect(res!.statusCode).toBe(429);
+      expect(res!.json().error.message).toMatch(/You've started a few demos already\. Please try again in .+, or create a free account\./);
+    });
+
+    it("never lets a demo account become an admin", async () => {
+      await startDemo();
+      const email = await newestDemoEmail();
+      const me = (await as(email)("GET", "/v1/users/me")).json().data;
+      const res = await as(adminEmail)("PATCH", "/v1/admin/users/role", { userId: me.id, role: "admin" });
+      expect(res.statusCode).toBe(400);
+      expect(res.json().error.message).toMatch(/Demo accounts can't be given admin rights/);
+      expect((await as(email)("GET", "/v1/users/me")).json().data.role).toBe("user");
+    });
+
+    it("cleanup deletes only demo accounts older than 24 h, with every row they own", async () => {
+      await startDemo();
+      const oldEmail = await newestDemoEmail();
+      const old = as(oldEmail);
+      const oldId = (await old("GET", "/v1/users/me")).json().data.id as string;
+      // Extra data a visitor could create: an issue report, a custom category with a subcategory, a transaction with an idempotency key.
+      expect((await old("POST", "/v1/issues", { type: "idea", title: "Demo idea", description: "Something from the demo user." })).statusCode).toBe(201);
+      const parent = (await old("POST", "/v1/categories", { name: "Hobbies", kind: "expense" })).json().data;
+      expect((await old("POST", "/v1/categories", { name: "Climbing", kind: "expense", parentId: parent.id })).statusCode).toBe(201);
+      const accountId = (await old("GET", "/v1/accounts")).json().data[0].id;
+      const tx = await app.inject({
+        method: "POST",
+        url: "/v1/transactions",
+        headers: { "x-user-email": oldEmail, "x-idempotency-key": `demo-${Date.now()}` },
+        payload: { accountId, categoryId: parent.id, amountMinor: "-1234", currency: "USD", occurredOn: "2026-01-01" },
+      });
+      expect(tx.statusCode).toBeLessThan(300);
+
+      await startDemo();
+      const freshEmail = await newestDemoEmail();
+
+      // A real user from long ago, and a look-alike address that is not on the demo domain.
+      const realId = `real-${Date.now()}`;
+      const lookalikeId = `lookalike-${Date.now()}`;
+      await db.insert(users).values([
+        { id: realId, email: `${realId}@example.com`, name: "Real", emailVerified: true },
+        { id: lookalikeId, email: `${lookalikeId}@demo.calmcoins.invalid.example.com`, name: "Look-alike", emailVerified: true },
+      ]);
+      const longAgo = sql`now() - interval '30 hours'`;
+      await db.execute(sql`UPDATE users SET created_at = ${longAgo} WHERE id IN (${oldId}, ${realId}, ${lookalikeId})`);
+
+      const before = Object.fromEntries(await Promise.all(USER_TABLES.map(async (t) => [t, await countRows(t, oldId)])));
+      expect(before["transactions"]).toBeGreaterThan(0);
+      expect(before["issue_reports"]).toBe(1);
+      expect(before["categories"]).toBe(2);
+      expect(before["idempotency_keys"]).toBe(1);
+      expect(before["sessions"]).toBe(1);
+
+      const deleted = await cleanupDemoUsers();
+      expect(deleted).toBeGreaterThanOrEqual(1);
+
+      for (const t of USER_TABLES) expect({ table: t, n: await countRows(t, oldId) }).toEqual({ table: t, n: 0 });
+      const allocs = await db.execute(
+        sql`SELECT count(*)::int AS n FROM budget_allocations a LEFT JOIN budget_periods p ON p.id = a.period_id WHERE p.id IS NULL`
+      );
+      expect(Number(((allocs as any).rows ?? allocs)[0].n)).toBe(0);
+      expect(await db.select().from(users).where(eq(users.id, oldId))).toHaveLength(0);
+
+      // Untouched: the fresh demo, the old real user and the look-alike.
+      expect((await as(freshEmail)("GET", "/v1/users/me")).statusCode).toBe(200);
+      expect(await db.select().from(users).where(eq(users.id, realId))).toHaveLength(1);
+      expect(await db.select().from(users).where(eq(users.id, lookalikeId))).toHaveLength(1);
+      expect((await as(adminEmail)("GET", "/v1/users/me")).statusCode).toBe(200);
+    });
+  });
 });
-
-
