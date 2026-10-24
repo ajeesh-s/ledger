@@ -4,6 +4,7 @@ import { Geist, Geist_Mono } from "next/font/google";
 import { ThemeProvider } from "@/lib/theme-context";
 import { ToastContainer } from "@/components/ToastContainer";
 import { Analytics } from "@/components/Analytics";
+import { ServiceWorkerRegistration } from "@/components/ServiceWorkerRegistration";
 import { SITE_DESCRIPTION, SITE_NAME, SITE_URL } from "@/lib/site";
 
 const geistSans = Geist({
@@ -56,12 +57,20 @@ export const metadata: Metadata = {
     apple: "/apple-touch-icon-180.png",
   },
   formatDetection: { telephone: false },
+  // Home-screen app on iOS: opens full screen (no Safari bars) with its own name.
+  appleWebApp: {
+    capable: true,
+    title: SITE_NAME,
+    statusBarStyle: "default",
+  },
   ...(process.env["NEXT_PUBLIC_GOOGLE_SITE_VERIFICATION"]
     ? { verification: { google: process.env["NEXT_PUBLIC_GOOGLE_SITE_VERIFICATION"] } }
     : {}),
 };
 
 export const viewport: Viewport = {
+  // Lets the layout use env(safe-area-inset-*) (the mobile tab bar pads for the iPhone home indicator).
+  viewportFit: "cover",
   themeColor: [
     { media: "(prefers-color-scheme: light)", color: "#faf8f7" },
     { media: "(prefers-color-scheme: dark)", color: "#120c0d" },
@@ -87,6 +96,7 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
           {children}
         </ThemeProvider>
         <Analytics />
+        <ServiceWorkerRegistration />
       </body>
     </html>
   );

@@ -2,6 +2,7 @@ import Link from "next/link";
 import { Logo } from "@/components/ui/kit";
 import { Button } from "@/components/ui/button";
 import { ThemeToggle } from "@/components/ThemeToggle";
+import { TOOLS } from "./_components/catalog";
 
 /** Public layout for the free tools (no sign-in, outside the app shell). */
 export default function ToolsLayout({ children }: { children: React.ReactNode }) {
@@ -38,12 +39,11 @@ export default function ToolsLayout({ children }: { children: React.ReactNode })
             <Link href="/tools" className="py-1 hover:text-fg">
               Free tools
             </Link>
-            <Link href="/tools/debt-payoff-calculator" className="py-1 hover:text-fg">
-              Debt payoff calculator
-            </Link>
-            <Link href="/tools/safe-to-spend-calculator" className="py-1 hover:text-fg">
-              Safe-to-spend calculator
-            </Link>
+            {TOOLS.map((t) => (
+              <Link key={t.href} href={t.href} className="py-1 hover:text-fg">
+                {t.short}
+              </Link>
+            ))}
             <Link href="/signup" className="py-1 hover:text-fg">
               Create account
             </Link>

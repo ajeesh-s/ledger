@@ -25,6 +25,7 @@ import { CategoryAvatar, CATEGORY_ICON_LIBRARY } from "@/components/CategoryAvat
 import { ThemeToggle } from "@/components/ThemeToggle";
 import { PROFILE_UPDATED_EVENT } from "@/components/AppShellNavigation";
 import { DonateButton } from "@/components/Support";
+import { InstallAppSettingsCard } from "@/components/InstallAppPrompt";
 import { Card, CardHeader, CardTitle, CardDescription, CardFooter } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
@@ -459,6 +460,9 @@ export default function SettingsPage() {
               <ThemeToggle />
             </div>
           </Card>
+
+          {/* ── Install the app ─────────────────────────────────── */}
+          <InstallAppSettingsCard id="install" className="scroll-mt-20 lg:scroll-mt-10" />
 
           {/* ── Categories ──────────────────────────────────────── */}
           <CategoriesSection id="categories" loading={loading} rawCategories={rawCategories} onChanged={loadAll} />

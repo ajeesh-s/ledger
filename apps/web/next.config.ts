@@ -4,6 +4,23 @@ const nextConfig: NextConfig = {
   output: "standalone",
   typedRoutes: true,
   transpilePackages: ["@ledger/ui", "@ledger/core", "@ledger/schema"],
+  async headers() {
+    return [
+      {
+        // The service worker must always be revalidated so a fix (or the kill switch) reaches people fast.
+        source: "/sw.js",
+        headers: [
+          { key: "Content-Type", value: "application/javascript; charset=utf-8" },
+          { key: "Cache-Control", value: "no-cache, no-store, must-revalidate" },
+          { key: "Service-Worker-Allowed", value: "/" },
+        ],
+      },
+      {
+        source: "/offline.html",
+        headers: [{ key: "Cache-Control", value: "no-cache" }],
+      },
+    ];
+  },
   async rewrites() {
     const targetApi =
       process.env.API_INTERNAL_URL ||

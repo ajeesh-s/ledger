@@ -11,8 +11,10 @@ import { cn } from "@/lib/utils";
 import { CurrencySelect, MoneyInput, useToday, useTrackToolOnce } from "../_components/inputs";
 import { computeSafeToSpendTool } from "../_lib/safe-to-spend";
 import { currencySymbol, formatMinor, type ToolCurrency } from "../_lib/money";
+import { encodeSafeParams, safeShareText, type SafeKey, type SafeShareState } from "../_lib/share-params";
+import { toolShareUrl, ToolSharePanel, useSyncQuery } from "../_components/ToolShare";
 
-type Key = "takeHome" | "bills" | "debts" | "savings" | "spent";
+type Key = SafeKey;
 
 const FIELDS: Array<{ key: Key; label: string; hint: string; required?: boolean }> = [
   { key: "takeHome", label: "Monthly take-home pay", hint: "What lands in your account after tax.", required: true },
@@ -32,11 +34,19 @@ const SEGMENTS = {
   spent: { label: "Already spent", dot: "bg-white/45" },
 } as const;
 
-export function SafeToSpendCalculator() {
-  const [values, setValues] = useState<Record<Key, string>>(EXAMPLE);
-  const [payday, setPayday] = useState("25");
-  const [currency, setCurrency] = useState<ToolCurrency>("USD");
-  const markUsed = useTrackToolOnce("safe-to-spend-calculator");
+const PATH = "/tools/safe-to-spend-calculator";
+
+/** `initial` comes from a shared link (already validated); otherwise the example is shown. */
+export function SafeToSpendCalculator({ initial }: { initial?: SafeShareState | null }) {
+  const [values, setValues] = useState<Record<Key, string>>(initial?.values ?? EXAMPLE);
+  const [payday, setPayday] = useState(initial?.payday ?? "25");
+  const [currency, setCurrency] = useState<ToolCurrency>(initial?.currency ?? "USD");
+  const trackUsed = useTrackToolOnce("safe-to-spend-calculator");
+  const [touched, setTouched] = useState(false);
+  const markUsed = () => {
+    trackUsed();
+    setTouched(true);
+  };
   // "Today" comes from the visitor's clock, so compute after hydration.
   const today = useToday();
 
@@ -76,6 +86,10 @@ export function SafeToSpendCalculator() {
     return c.ok ? undefined : c.error;
   };
   const allValid = Object.values(checks).every((c) => c.ok);
+
+  // Shareable link: the inputs live in the query string.
+  const query = useMemo(() => encodeSafeParams({ values, payday, currency }), [values, payday, currency]);
+  useSyncQuery(query, touched);
 
   return (
     <div className="grid gap-6 lg:grid-cols-[minmax(0,1fr)_minmax(0,1.15fr)] lg:items-start">
@@ -148,6 +162,17 @@ export function SafeToSpendCalculator() {
           )}
         </div>
       </section>
+
+      {result && (
+        <div className="min-w-0 lg:col-span-2">
+          <ToolSharePanel
+            url={toolShareUrl(PATH, query)}
+            text={`${safeShareText(result, currency)} Check yours free 👉`}
+            where="safe_tool"
+            title="Safe-to-spend calculator"
+          />
+        </div>
+      )}
     </div>
   );
 }

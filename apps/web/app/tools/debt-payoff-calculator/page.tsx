@@ -1,17 +1,29 @@
 import type { Metadata } from "next";
 import { Faq, HowItWorks, PageMain, ToolCta, ToolHero, type FaqItem } from "../_components/ToolPage";
+import { MoreTools } from "../_components/MoreTools";
 import { DebtPayoffCalculator } from "./DebtPayoffCalculator";
+import { decodeDebtParams } from "../_lib/share-params";
+import { debtOgSummary } from "../_lib/og-summary";
 
 const TITLE = "Debt payoff calculator: snowball vs avalanche";
 const DESCRIPTION =
   "Free debt payoff calculator. Compare the snowball and avalanche methods side by side — see your debt-free date, total interest and which strategy saves you more.";
 
-export const metadata: Metadata = {
-  title: TITLE,
-  description: DESCRIPTION,
-  alternates: { canonical: "/tools/debt-payoff-calculator" },
-  openGraph: { title: TITLE, description: DESCRIPTION, url: "/tools/debt-payoff-calculator", type: "website" },
-};
+// Shared links carry the inputs in the query string; their previews show that result.
+export async function generateMetadata({ searchParams }: PageProps<"/tools/debt-payoff-calculator">): Promise<Metadata> {
+  const query = await searchParams;
+  const summary = debtOgSummary(decodeDebtParams(query), new Date());
+  const image = { url: `/tools/debt-payoff-calculator/og${summary ? `?${summary.query}` : ""}`, width: 1200, height: 630, alt: summary?.alt ?? TITLE };
+  const ogTitle = summary ? summary.title : TITLE;
+  const ogDescription = summary ? "Compare snowball and avalanche for your own debts — free, no sign-up." : DESCRIPTION;
+  return {
+    title: TITLE,
+    description: DESCRIPTION,
+    alternates: { canonical: "/tools/debt-payoff-calculator" },
+    openGraph: { title: ogTitle, description: ogDescription, url: "/tools/debt-payoff-calculator", type: "website", images: [image] },
+    twitter: { card: "summary_large_image", title: ogTitle, description: ogDescription, images: [image] },
+  };
+}
 
 const FAQ: FaqItem[] = [
   {
@@ -32,7 +44,8 @@ const FAQ: FaqItem[] = [
   },
 ];
 
-export default function DebtPayoffCalculatorPage() {
+export default async function DebtPayoffCalculatorPage({ searchParams }: PageProps<"/tools/debt-payoff-calculator">) {
+  const initial = decodeDebtParams(await searchParams);
   return (
     <PageMain>
       <ToolHero
@@ -41,7 +54,7 @@ export default function DebtPayoffCalculatorPage() {
         intro="Enter your debts to see when you'll be debt-free and how much interest you'll pay with the snowball and avalanche methods. No sign-up, and nothing leaves your browser."
       />
 
-      <DebtPayoffCalculator />
+      <DebtPayoffCalculator initial={initial} />
 
       <HowItWorks>
         <p>
@@ -69,6 +82,8 @@ export default function DebtPayoffCalculatorPage() {
       <Faq items={FAQ} />
 
       <ToolCta blurb="Add your debts once and Calm Coins keeps your payoff plan up to date as you pay, alongside a payday-to-payday budget that shows what's safe to spend." />
+
+      <MoreTools current="/tools/debt-payoff-calculator" />
     </PageMain>
   );
 }

@@ -1,6 +1,7 @@
 // apps/web/app/(app)/layout.tsx
 import type { Metadata } from "next";
 import { AppShellNavigation } from "@/components/AppShellNavigation";
+import { InstallAppPrompt } from "@/components/InstallAppPrompt";
 import { CurrencyProvider } from "@/lib/currency-context";
 
 export const metadata: Metadata = {
@@ -13,6 +14,7 @@ export default function AppLayout({ children }: { children: React.ReactNode }) {
   return (
     <CurrencyProvider>
       <AppShellNavigation>{children}</AppShellNavigation>
+      <InstallAppPrompt />
     </CurrencyProvider>
   );
 }

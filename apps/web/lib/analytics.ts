@@ -15,7 +15,10 @@ export type AnalyticsEvent =
   | "tour_skipped"
   | "donate_clicked"
   | "issue_reported"
-  | "tool_used";
+  | "tool_used"
+  | "share_clicked"
+  | "install_prompt_shown"
+  | "app_installed";
 
 declare global {
   interface Window {

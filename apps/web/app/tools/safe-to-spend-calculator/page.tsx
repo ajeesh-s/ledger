@@ -1,17 +1,29 @@
 import type { Metadata } from "next";
 import { Faq, HowItWorks, PageMain, ToolCta, ToolHero, type FaqItem } from "../_components/ToolPage";
+import { MoreTools } from "../_components/MoreTools";
 import { SafeToSpendCalculator } from "./SafeToSpendCalculator";
+import { decodeSafeParams } from "../_lib/share-params";
+import { safeOgSummary } from "../_lib/og-summary";
 
 const TITLE = "How much can I safely spend until payday?";
 const DESCRIPTION =
   "Free safe-to-spend calculator. Enter your take-home pay, bills, debt payments and savings goal to see how much you can spend per day until your next payday.";
 
-export const metadata: Metadata = {
-  title: "Safe-to-spend calculator: how much can I spend until payday?",
-  description: DESCRIPTION,
-  alternates: { canonical: "/tools/safe-to-spend-calculator" },
-  openGraph: { title: TITLE, description: DESCRIPTION, url: "/tools/safe-to-spend-calculator", type: "website" },
-};
+// Shared links carry the inputs in the query string; their previews show that result.
+export async function generateMetadata({ searchParams }: PageProps<"/tools/safe-to-spend-calculator">): Promise<Metadata> {
+  const query = await searchParams;
+  const summary = safeOgSummary(decodeSafeParams(query), new Date());
+  const image = { url: `/tools/safe-to-spend-calculator/og${summary ? `?${summary.query}` : ""}`, width: 1200, height: 630, alt: summary?.alt ?? TITLE };
+  const ogTitle = summary ? summary.title : TITLE;
+  const ogDescription = summary ? "Work out what you can safely spend each day until payday — free, no sign-up." : DESCRIPTION;
+  return {
+    title: "Safe-to-spend calculator: how much can I spend until payday?",
+    description: DESCRIPTION,
+    alternates: { canonical: "/tools/safe-to-spend-calculator" },
+    openGraph: { title: ogTitle, description: ogDescription, url: "/tools/safe-to-spend-calculator", type: "website", images: [image] },
+    twitter: { card: "summary_large_image", title: ogTitle, description: ogDescription, images: [image] },
+  };
+}
 
 const FAQ: FaqItem[] = [
   {
@@ -32,7 +44,8 @@ const FAQ: FaqItem[] = [
   },
 ];
 
-export default function SafeToSpendCalculatorPage() {
+export default async function SafeToSpendCalculatorPage({ searchParams }: PageProps<"/tools/safe-to-spend-calculator">) {
+  const initial = decodeSafeParams(await searchParams);
   return (
     <PageMain>
       <ToolHero
@@ -41,7 +54,7 @@ export default function SafeToSpendCalculatorPage() {
         intro="Find out what you can spend each day until your next payday without touching money meant for bills, debts or savings. No sign-up, and nothing leaves your browser."
       />
 
-      <SafeToSpendCalculator />
+      <SafeToSpendCalculator initial={initial} />
 
       <HowItWorks>
         <p>
@@ -69,6 +82,8 @@ export default function SafeToSpendCalculatorPage() {
       <Faq items={FAQ} />
 
       <ToolCta blurb="Calm Coins works out your safe-to-spend automatically from payday to payday, updates it every time you log a purchase and keeps your bills, debts and savings in view." />
+
+      <MoreTools current="/tools/safe-to-spend-calculator" />
     </PageMain>
   );
 }

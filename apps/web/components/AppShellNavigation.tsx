@@ -26,6 +26,7 @@ import {
   ChevronsUpDown,
   Sun,
   Moon,
+  Gift,
   type LucideIcon,
 } from "lucide-react";
 
@@ -41,6 +42,7 @@ import { DemoBanner } from "@/components/DemoBanner";
 import { ProductTour, TOUR_SEEN_KEY } from "@/components/ProductTour";
 import { Logo } from "@/components/ui/kit";
 import { Dialog, DialogContent, DialogTitle } from "@/components/ui/dialog";
+import { ShareAppDialog, ShareNudge } from "@/components/ShareAppDialog";
 
 interface NavItem {
   label: string;
@@ -82,6 +84,11 @@ export const ISSUES_CHANGED_EVENT = "ledger:issues-changed";
 /** Fired by Settings after the profile is saved, so the shell shows the new name straight away. */
 export const PROFILE_UPDATED_EVENT = "ledger:profile-updated";
 
+/** Per user per browser: the "share with a friend" prompt has been shown. */
+const SHARE_NUDGE_KEY = "ledger_share_nudge";
+/** Per user per browser: transactions logged with Quick Log (for the 10th-transaction prompt). */
+const QUICKLOG_COUNT_KEY = "ledger_quicklog_count";
+
 interface Me {
   id?: string;
   tourCompleted?: boolean;
@@ -103,6 +110,8 @@ export function AppShellNavigation({ children }: { children: React.ReactNode }) 
   const [tourOpen, setTourOpen] = React.useState(false);
   const [reportOpen, setReportOpen] = React.useState(false);
   const [openIssues, setOpenIssues] = React.useState<number | undefined>(undefined);
+  const [shareWhere, setShareWhere] = React.useState<string | null>(null);
+  const [shareNudge, setShareNudge] = React.useState(false);
   // Set while a demo visitor heads to /signup, so signing the demo out doesn't bounce them to /login.
   const leavingDemoRef = React.useRef(false);
   const openReport = () => {
@@ -208,15 +217,50 @@ export function AppShellNavigation({ children }: { children: React.ReactNode }) 
     return () => clearTimeout(t);
   }, [me, isAdmin]);
 
-  const closeTour = React.useCallback(() => {
+  // Gentle one-off "share with a friend" prompt after a milestone. Never for demo visitors or admins.
+  const nudgeShare = React.useCallback(() => {
+    if (!me?.id || me.isDemo || isAdmin) return;
+    try {
+      const key = `${SHARE_NUDGE_KEY}:${me.id}`;
+      if (localStorage.getItem(key) === "1") return;
+      localStorage.setItem(key, "1");
+    } catch {
+      return;
+    }
+    setShareNudge(true);
+  }, [me, isAdmin]);
+
+  React.useEffect(() => {
+    if (!me?.id || me.isDemo || isAdmin) return;
+    const onLogged = () => {
+      let count = 0;
+      try {
+        const key = `${QUICKLOG_COUNT_KEY}:${me.id}`;
+        count = (Number(localStorage.getItem(key)) || 0) + 1;
+        localStorage.setItem(key, String(count));
+      } catch {}
+      if (count >= 10) nudgeShare();
+    };
+    window.addEventListener("ledger:transaction-logged", onLogged);
+    return () => window.removeEventListener("ledger:transaction-logged", onLogged);
+  }, [me, isAdmin, nudgeShare]);
+
+  const closeTour = React.useCallback((completed?: boolean) => {
     setTourOpen(false);
+    if (completed) nudgeShare();
     if (!me?.id || me.tourCompleted) return;
     try {
       localStorage.setItem(`${TOUR_SEEN_KEY}:${me.id}`, "1");
     } catch {}
     setMe((prev) => (prev ? { ...prev, tourCompleted: true } : prev));
     fetchApi("/v1/users/me/tour", { method: "POST" }).catch(() => {});
-  }, [me]);
+  }, [me, nudgeShare]);
+
+  const openShare = (where: string) => {
+    setMoreOpen(false);
+    setShareNudge(false);
+    setShareWhere(where);
+  };
 
   const startTour = () => {
     setMoreOpen(false);
@@ -254,6 +298,7 @@ export function AppShellNavigation({ children }: { children: React.ReactNode }) 
       initials={initials}
       isAdmin={isAdmin}
       onReport={openReport}
+      onShare={() => openShare("app_menu")}
       onSignOut={handleSignOut}
     />
   );
@@ -351,6 +396,7 @@ export function AppShellNavigation({ children }: { children: React.ReactNode }) 
             initials={initials}
             isAdmin={isAdmin}
             onReport={openReport}
+            onShare={() => openShare("app_menu")}
             onSignOut={handleSignOut}
           />
         </div>
@@ -361,6 +407,9 @@ export function AppShellNavigation({ children }: { children: React.ReactNode }) 
         <main className="mx-auto w-full max-w-6xl px-4 pb-[calc(6.5rem+env(safe-area-inset-bottom))] pt-6 sm:px-6 lg:px-10 lg:pb-12 lg:pt-10">
           {/* Keyed by route so each page's sections replay their staggered entrance. */}
           {me?.isDemo && <DemoBanner className="mb-6" onLeaving={() => (leavingDemoRef.current = true)} />}
+          {shareNudge && !me?.isDemo && (
+            <ShareNudge className="mb-6" onShare={() => openShare("app_nudge")} onDismiss={() => setShareNudge(false)} />
+          )}
           <div key={pathname} className="page-stagger">
             {children}
           </div>
@@ -439,6 +488,14 @@ export function AppShellNavigation({ children }: { children: React.ReactNode }) 
               <Bug className="size-5" />
               Report a problem
             </button>
+            <button
+              type="button"
+              onClick={() => openShare("app_more")}
+              className="flex flex-col items-center gap-2 rounded-2xl border border-line bg-surface-2/50 p-4 text-[13px] font-medium text-fg transition-colors hover:bg-surface-2"
+            >
+              <Gift className="size-5 text-heart" />
+              Invite a friend
+            </button>
           </div>
           <div className="flex items-center justify-between rounded-2xl bg-surface-2/60 p-3">
             <span className="text-sm text-fg-2">Appearance</span>
@@ -450,6 +507,9 @@ export function AppShellNavigation({ children }: { children: React.ReactNode }) 
 
       {!isAdmin && <ProductTour open={tourOpen} onClose={closeTour} />}
       {!isAdmin && <ReportIssueDialog open={reportOpen} onOpenChange={setReportOpen} />}
+      {!isAdmin && (
+        <ShareAppDialog open={shareWhere !== null} onOpenChange={(o) => !o && setShareWhere(null)} where={shareWhere ?? "app_menu"} />
+      )}
 
       <QuickLogModal open={quickLogOpen} onOpenChange={setQuickLogOpen} onSuccess={() => {}} />
 
@@ -551,6 +611,7 @@ function UserMenu({
   isAdmin,
   compact = false,
   onReport,
+  onShare,
   onSignOut,
 }: {
   name: string;
@@ -559,6 +620,7 @@ function UserMenu({
   isAdmin: boolean;
   compact?: boolean;
   onReport: () => void;
+  onShare: () => void;
   onSignOut: () => void;
 }) {
   const { resolvedTheme, setTheme } = useTheme();
@@ -618,6 +680,11 @@ function UserMenu({
               <Link href="/support">
                 <Heart className="heartbeat fill-heart/25 text-heart!" /> Support Calm Coins
               </Link>
+            </DropdownMenu.Item>
+          )}
+          {!isAdmin && (
+            <DropdownMenu.Item className={itemCls} onSelect={onShare}>
+              <Gift /> Invite a friend
             </DropdownMenu.Item>
           )}
           {!isAdmin && (

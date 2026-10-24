@@ -20,6 +20,8 @@ import {
   type StrategySummary,
 } from "../_lib/debt-payoff";
 import { currencySymbol, durationLabel, formatCompact, formatMinor, monthLabel, type ToolCurrency } from "../_lib/money";
+import { debtHeadline, debtShareText, encodeDebtParams, type DebtShareState } from "../_lib/share-params";
+import { toolShareUrl, ToolSharePanel, useSyncQuery } from "../_components/ToolShare";
 
 const STRATEGY_INFO: Record<PayoffStrategy, { label: string; blurb: string; icon: typeof Snowflake; color: string }> = {
   avalanche: { label: "Avalanche", blurb: "Highest interest rate first", icon: Flame, color: "var(--chart-1)" },
@@ -32,12 +34,20 @@ const EXAMPLE: DebtRow[] = [
   { id: "d3", name: "Car loan", balance: "7900", apr: "7.4", minPayment: "245" },
 ];
 
-export function DebtPayoffCalculator() {
-  const [rows, setRows] = useState<DebtRow[]>(EXAMPLE);
-  const [extra, setExtra] = useState("150");
-  const [currency, setCurrency] = useState<ToolCurrency>("USD");
-  const nextId = useRef(EXAMPLE.length + 1);
-  const markUsed = useTrackToolOnce("debt-payoff-calculator");
+const PATH = "/tools/debt-payoff-calculator";
+
+/** `initial` comes from a shared link (already validated); otherwise the example is shown. */
+export function DebtPayoffCalculator({ initial }: { initial?: DebtShareState | null }) {
+  const [rows, setRows] = useState<DebtRow[]>(initial?.rows ?? EXAMPLE);
+  const [extra, setExtra] = useState(initial?.extra ?? "150");
+  const [currency, setCurrency] = useState<ToolCurrency>(initial?.currency ?? "USD");
+  const nextId = useRef((initial?.rows ?? EXAMPLE).length + 1);
+  const trackUsed = useTrackToolOnce("debt-payoff-calculator");
+  const [touched, setTouched] = useState(false);
+  const markUsed = () => {
+    trackUsed();
+    setTouched(true);
+  };
   // Dates depend on the visitor's clock — fill them in after hydration.
   const now = useToday();
 
@@ -67,6 +77,11 @@ export function DebtPayoffCalculator() {
   };
 
   const dateFor = (months: number) => (now ? monthLabel(months, now) : "…");
+
+  // Shareable link: the inputs live in the query string.
+  const query = useMemo(() => encodeDebtParams({ rows, extra, currency }), [rows, extra, currency]);
+  useSyncQuery(query, touched);
+  const shareText = `${debtShareText(plan ? debtHeadline(plan, now) : null, currency)} Work out yours free 👉`;
 
   return (
     <div className="space-y-6">
@@ -248,6 +263,8 @@ export function DebtPayoffCalculator() {
                 </Card>
               ))}
             </div>
+
+            <ToolSharePanel url={toolShareUrl(PATH, query)} text={shareText} where="debt_tool" title="Debt payoff calculator" />
           </>
         )}
       </section>
