@@ -6,7 +6,8 @@ import { buildApp } from "./app.js";
 import { testOutbox } from "./email/email.js";
 import { toPublicLink } from "./auth.js";
 import { cleanupDemoUsers } from "./routes/v1/demo.js";
-import { db, users, sql, eq } from "@ledger/db";
+import { db, users, categories, ledgerAccounts, transactions, sql, eq, upgradeCategoryTaxonomyV2 } from "@ledger/db";
+import { LEGACY_V1_DEFAULT_CATEGORIES } from "@ledger/core";
 import type { FastifyInstance } from "fastify";
 
 describe("Fastify API Route Unit Tests (Super Admin)", () => {
@@ -686,6 +687,15 @@ describe("Fastify API Route Unit Tests (Super Admin)", () => {
       expect400(await send("POST", "/v1/categories", { name: "", kind: "expense" }), /Enter a category name\./);
       expect400(await send("POST", "/v1/categories", { name: "X", kind: "expense", colour: "red" }), /valid colour/);
       expect400(await send("POST", "/v1/categories", { name: "X", kind: "expense", iconKey: "<svg>" }), /icon/);
+      expect400(await send("POST", "/v1/categories", { name: "X", kind: "expense", iconKey: "<script>" }), /Pick an icon or emoji from the list\./);
+      expect400(await send("POST", "/v1/categories", { name: "X", kind: "expense", iconKey: "emoji:abc" }), /icon or emoji/);
+      expect400(await send("POST", "/v1/categories", { name: "X", kind: "expense", iconKey: "emoji:🍕🍕" }), /icon or emoji/);
+      expect400(await send("POST", "/v1/categories", { name: "X", kind: "expense", iconKey: "emoji:" }), /icon or emoji/);
+      for (const iconKey of ["emoji:🍕", "emoji:🇸🇪", "emoji:👍🏽", "emoji:👨‍👩‍👧", "IconUtensilsCrossed"]) {
+        const ok = await send("POST", "/v1/categories", { name: `Icon test ${iconKey}`, kind: "expense", iconKey });
+        expect(ok.statusCode, iconKey).toBe(201);
+        expect(ok.json().data.iconKey).toBe(iconKey);
+      }
       expect400(
         await send("POST", "/v1/categories", { name: "X", kind: "expense", parentId: "00000000-0000-4000-8000-000000000000" }),
         /doesn't exist/
@@ -749,6 +759,8 @@ describe("Fastify API Route Unit Tests (Super Admin)", () => {
       expect((await demo("GET", "/v1/accounts")).json().data.length).toBeGreaterThanOrEqual(2);
       const txs = (await demo("GET", "/v1/transactions?limit=500")).json().data;
       expect(txs.length).toBeGreaterThan(30);
+      // Every sample transaction (except opening balances) lands in a category from the default taxonomy.
+      expect(txs.filter((t: any) => t.note !== "Opening balance" && !t.categoryId)).toEqual([]);
       expect(txs.every((t: { currency: string }) => t.currency === "EUR")).toBe(true);
       expect((await demo("GET", "/v1/debts")).json().data).toHaveLength(2);
       expect((await demo("GET", "/v1/subscriptions")).json().data.length).toBeGreaterThanOrEqual(3);
@@ -845,6 +857,80 @@ describe("Fastify API Route Unit Tests (Super Admin)", () => {
       expect(await db.select().from(users).where(eq(users.id, realId))).toHaveLength(1);
       expect(await db.select().from(users).where(eq(users.id, lookalikeId))).toHaveLength(1);
       expect((await as(adminEmail)("GET", "/v1/users/me")).statusCode).toBe(200);
+    });
+  });
+
+  describe("category taxonomy v2 upgrade", () => {
+    it("upgrades a v1 user's copies without touching customisations, duplicating or breaking links", async () => {
+      const userId = `tax-v2-${Date.now()}`;
+      await db.insert(users).values({ id: userId, email: `${userId}@calmcoins.test`, name: "Tax", emailVerified: true });
+      // A v1 sign-up: a copy of every v1 default.
+      const ids = new Map<string, string>();
+      for (const c of LEGACY_V1_DEFAULT_CATEGORIES) ids.set(c.id, crypto.randomUUID());
+      const rows = LEGACY_V1_DEFAULT_CATEGORIES.map((c) => ({
+        id: ids.get(c.id)!,
+        userId,
+        parentId: c.parentId ? ids.get(c.parentId)! : null,
+        kind: c.kind,
+        name: c.name,
+        iconKey: c.iconKey,
+        colour: c.colour,
+      }));
+      // Customisations: a renamed parent, a changed icon, an archived group, a category of their own.
+      const r = (id: string) => rows.find((x) => x.id === ids.get(id))!;
+      r("cat_exp_housing").name = "Home sweet home";
+      r("cat_exp_groceries").iconKey = "emoji:🥦";
+      await db.insert(categories).values(rows.filter((x) => !x.parentId));
+      await db.insert(categories).values(rows.filter((x) => x.parentId));
+      await db.update(categories).set({ isArchived: true }).where(eq(categories.id, ids.get("cat_exp_healthcare")!));
+      const [own] = await db.insert(categories).values({ userId, kind: "expense", name: "Groceries", iconKey: "IconTag", colour: "#000000" }).returning();
+      const [acc] = await db.insert(ledgerAccounts).values({ userId, name: "Main", currency: "GBP" }).returning();
+      await db.insert(transactions).values({ userId, accountId: acc.id, categoryId: ids.get("cat_exp_dining_out")!, amountMinor: -1500n, currency: "GBP", note: "Pizza" });
+
+      await upgradeCategoryTaxonomyV2(db);
+      const snapshot = async () =>
+        (await db.select().from(categories).where(eq(categories.userId, userId))).map((c: any) => ({ ...c, updatedAt: null }));
+      const after = await snapshot();
+      const byId = new Map(after.map((c: any) => [c.id, c]));
+      const get = (id: string) => byId.get(ids.get(id)!) as any;
+
+      // No duplicate kind + name; nothing deleted.
+      const keys = after.map((c: any) => `${c.kind}:${c.name.toLowerCase()}`);
+      expect(new Set(keys).size).toBe(keys.length);
+      expect(after.length).toBeGreaterThan(150);
+      for (const id of ids.values()) expect(byId.has(id)).toBe(true);
+
+      // Un-customised copies are renamed and restyled; the renamed parent and custom icon are untouched.
+      expect(get("cat_exp_dining_out")).toMatchObject({ name: "Restaurants & Takeaway", iconKey: "IconUtensils", colour: "#F97316" });
+      expect(get("cat_inc_salary").name).toBe("Salary & Wages");
+      expect(get("cat_exp_housing").name).toBe("Home sweet home");
+      // The user's own "Groceries" blocks the rename of the old group (no duplicate) and is left alone.
+      expect(get("cat_exp_groceries")).toMatchObject({ name: "Groceries & Supermarket", iconKey: "emoji:🥦" });
+      expect(byId.get(own.id)).toMatchObject({ name: "Groceries", iconKey: "IconTag", colour: "#000000", parentId: null });
+
+      // Restaurants moved to the new Food & Drinks Out group; its transaction still points at it.
+      const food = after.find((c: any) => c.name === "Food & Drinks Out" && !c.parentId);
+      expect(get("cat_exp_dining_out").parentId).toBe(food.id);
+      const [tx] = await db.select().from(transactions).where(eq(transactions.userId, userId));
+      expect(tx.categoryId).toBe(ids.get("cat_exp_dining_out"));
+
+      // New subcategories go under the user's renamed Housing group, not a second "Housing".
+      expect(after.find((c: any) => c.name === "Housing")).toBeUndefined();
+      expect(after.find((c: any) => c.name === "Council & Property Tax").parentId).toBe(ids.get("cat_exp_housing"));
+      // The archived Health group stays hidden, and its new subcategories are added hidden too.
+      expect(get("cat_exp_healthcare")).toMatchObject({ name: "Health & Fitness", isArchived: true });
+      expect(after.find((c: any) => c.name === "Dentist")).toMatchObject({ isArchived: true, parentId: ids.get("cat_exp_healthcare") });
+
+      // Idempotent.
+      await upgradeCategoryTaxonomyV2(db);
+      expect(await snapshot()).toEqual(after);
+
+      // GET shows each name once.
+      await db.update(users).set({ role: "user" }).where(eq(users.id, userId));
+      const visible = (await app.inject({ method: "GET", url: "/v1/categories", headers: { "x-user-email": `${userId}@calmcoins.test` } })).json().data;
+      const visibleKeys = visible.map((c: any) => `${c.kind}:${c.name.toLowerCase()}`);
+      expect(new Set(visibleKeys).size).toBe(visibleKeys.length);
+      expect(visible.some((c: any) => c.name === "Dentist")).toBe(false);
     });
   });
 });

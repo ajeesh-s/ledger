@@ -3,7 +3,7 @@
 import type { FastifyInstance } from "fastify";
 import { db, users, userModules, userSubscriptions, transactions, ledgerAccounts, categories, issueReports, eq, and, or, desc, sql } from "@ledger/db";
 import { ISSUE_PRIORITIES, ISSUE_STATUSES, ISSUE_TYPES } from "./issues.js";
-import { parseBody } from "./validation.js";
+import { iconKeyField, parseBody } from "./validation.js";
 import { isDemoEmail } from "./demo.js";
 import { requireAuth, type AuthenticatedRequest } from "../../middleware/auth.js";
 import { z } from "zod";
@@ -213,7 +213,7 @@ export async function adminRoutes(app: FastifyInstance) {
       name: z.string().min(1).max(100),
       kind: z.enum(["income", "expense"]),
       parentId: z.string().nullable().optional(),
-      iconKey: z.string().default("IconTag"),
+      iconKey: iconKeyField.default("IconTag"),
       colour: z.string().default("#10B981"),
       sortOrder: z.number().int().optional(),
     });
@@ -246,7 +246,7 @@ export async function adminRoutes(app: FastifyInstance) {
       name: z.string().min(1).max(100).optional(),
       kind: z.enum(["income", "expense"]).optional(),
       parentId: z.string().nullable().optional(),
-      iconKey: z.string().optional(),
+      iconKey: iconKeyField.optional(),
       colour: z.string().optional(),
       sortOrder: z.number().int().optional(),
       isArchived: z.boolean().optional(),

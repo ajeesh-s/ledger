@@ -114,20 +114,27 @@ export async function seedDemoData(userId: string, currency: DemoCurrency) {
     .from(categories)
     .where(and(isNull(categories.userId), eq(categories.isArchived, false)));
   const find = categoryFinder(cats);
+  // Names from the default taxonomy (STATIC_DEFAULT_CATEGORIES); later names are fallbacks for databases
+  // whose system categories were renamed by an admin.
   const C = {
-    salary: find("income", "Salary & Employment Wages", "Salary"),
-    freelance: find("income", "Freelance & Business", "Freelance"),
-    rent: find("expense", "Rent & Mortgage", "Housing & Shelter"),
-    electricity: find("expense", "Electricity & Heating", "Utilities & Essential Services"),
-    internet: find("expense", "Internet & Broadband", "Utilities & Essential Services"),
-    groceries: find("expense", "Groceries & Supermarket", "Groceries"),
-    dining: find("expense", "Restaurants & Takeaways", "Entertainment & Dining"),
-    streaming: find("expense", "Streaming & Digital Media", "Entertainment & Dining"),
-    fuel: find("expense", "Fuel & EV Charging", "Transportation & Vehicle"),
-    transit: find("expense", "Public Transit & Commute", "Transportation & Vehicle"),
-    gym: find("expense", "Gym & Fitness Memberships", "Healthcare & Medical"),
-    pharmacy: find("expense", "Pharmacy & Prescriptions", "Healthcare & Medical"),
-    debt: find("expense", "Debt & Credit Servicing", "Debt"),
+    salary: find("income", "Salary & Wages", "Salary & Employment Wages", "Salary"),
+    freelance: find("income", "Freelance Projects", "Freelance & Business", "Freelance"),
+    rent: find("expense", "Rent & Mortgage", "Housing"),
+    electricity: find("expense", "Electricity & Heating", "Utilities & Bills"),
+    internet: find("expense", "Internet & Broadband", "Utilities & Bills"),
+    mobile: find("expense", "Mobile & Phone", "Utilities & Bills"),
+    groceries: find("expense", "Supermarket", "Groceries"),
+    dining: find("expense", "Restaurants & Takeaway", "Food & Drinks Out", "Restaurants"),
+    coffee: find("expense", "Coffee & Snacks", "Food & Drinks Out", "Coffee"),
+    streaming: find("expense", "TV & Video Streaming", "Subscriptions & Digital", "Streaming"),
+    music: find("expense", "Music & Audio", "Subscriptions & Digital", "Streaming"),
+    cloud: find("expense", "Cloud Storage", "Subscriptions & Digital"),
+    fuel: find("expense", "Fuel & EV Charging", "Car & Vehicle", "Fuel"),
+    transit: find("expense", "Public Transport", "Transport"),
+    gym: find("expense", "Gym & Fitness", "Health & Fitness", "Gym"),
+    pharmacy: find("expense", "Pharmacy & Prescriptions", "Health & Fitness", "Pharmacy"),
+    cardPayment: find("expense", "Credit Card Payment", "Debt Payments", "Debt"),
+    carLoan: find("expense", "Car Loan & Lease", "Debt Payments", "Debt"),
   };
 
   // Accounts
@@ -150,7 +157,8 @@ export async function seedDemoData(userId: string, currency: DemoCurrency) {
   add(first, savings.id, null, m(3400), "Opening balance", 1);
 
   const groceryNotes = ["Weekly shop", "Supermarket", "Top-up shop", "Farmers market", "Bulk buy"];
-  const diningNotes = ["Lunch with colleagues", "Pizza night", "Coffee and cake", "Takeaway", "Dinner out", "Brunch"];
+  const diningNotes = ["Lunch with colleagues", "Pizza night", "Takeaway", "Dinner out", "Brunch"];
+  const coffeeNotes = ["Coffee and cake", "Flat white", "Coffee with a friend", "Bakery snack"];
   const fuelNotes = ["Fuel", "Petrol station", "EV charging"];
 
   for (let i = 0; i < DEMO_DAYS; i++) {
@@ -163,12 +171,13 @@ export async function seedDemoData(userId: string, currency: DemoCurrency) {
     if (dom === 3) add(day, everyday.id, C.electricity, m(rand(78, 118)), "Electricity bill");
     if (dom === 5) add(day, everyday.id, C.gym, m(40), "Gym membership");
     if (dom === 8) add(day, card.id, C.streaming, m(15.49), "Netflix");
+    if (dom === 10) add(day, everyday.id, C.mobile, m(25), "Mobile phone bill");
     if (dom === 12) add(day, everyday.id, C.internet, m(55), "Broadband");
     if (dom === 15) {
-      add(day, everyday.id, C.debt, m(75), "Credit card payment");
-      add(day, everyday.id, C.debt, m(245), "Car loan payment");
+      add(day, everyday.id, C.cardPayment, m(75), "Credit card payment");
+      add(day, everyday.id, C.carLoan, m(245), "Car loan payment");
     }
-    if (dom === 18) add(day, card.id, C.streaming, m(11.99), "Spotify");
+    if (dom === 18) add(day, card.id, C.music, m(11.99), "Spotify");
     if (i === 20) add(day, everyday.id, C.freelance, m(380), "Logo design project", 1);
     if (i === 9 || i === 33) add(day, everyday.id, C.pharmacy, m(rand(9, 26)), "Pharmacy");
 
@@ -178,6 +187,8 @@ export async function seedDemoData(userId: string, currency: DemoCurrency) {
     if (dow === 5 || dow === 6 || (dow === 3 && i % 2 === 0)) {
       add(day, Math.random() < 0.6 ? card.id : everyday.id, C.dining, m(rand(14, 62)), pickOne(diningNotes));
     }
+    // A coffee most Mondays and Thursdays.
+    if ((dow === 1 || dow === 4) && i % 3 !== 0) add(day, card.id, C.coffee, m(rand(3.5, 7.5)), pickOne(coffeeNotes));
     // Commute on weekdays, fuel once a week.
     if (dow >= 1 && dow <= 5 && i % 2 === 0) add(day, everyday.id, C.transit, m(rand(2.5, 6.5)), "Train ticket");
     if (dow === 2) add(day, card.id, C.fuel, m(rand(42, 68)), pickOne(fuelNotes));
@@ -204,13 +215,17 @@ export async function seedDemoData(userId: string, currency: DemoCurrency) {
     [C.rent, 1450, "room"],
     [C.groceries, 520, "near"],
     [C.dining, 160, "over"],
+    [C.coffee, 35, "near"],
+    [C.mobile, 25, "room"],
     [C.electricity, 110, "room"],
     [C.internet, 55, "room"],
     [C.transit, 60, "room"],
     [C.fuel, 200, "near"],
-    [C.streaming, 30, "room"],
+    [C.streaming, 16, "room"],
+    [C.music, 12, "room"],
     [C.gym, 40, "room"],
-    [C.debt, 320, "room"],
+    [C.cardPayment, 75, "room"],
+    [C.carLoan, 245, "room"],
   ];
   const allocations = new Map<string, bigint>();
   for (const [cat, usd, mood] of plan) {
@@ -237,9 +252,9 @@ export async function seedDemoData(userId: string, currency: DemoCurrency) {
   };
   await db.insert(userSubscriptions).values([
     { userId, name: "Netflix", amountMinor: m(15.49), currency, frequency: "monthly", billingDay: 8, categoryId: C.streaming?.id ?? null, accountId: card.id, nextBillingDate: nextOn(8) },
-    { userId, name: "Spotify", amountMinor: m(11.99), currency, frequency: "monthly", billingDay: 18, categoryId: C.streaming?.id ?? null, accountId: card.id, nextBillingDate: nextOn(18) },
+    { userId, name: "Spotify", amountMinor: m(11.99), currency, frequency: "monthly", billingDay: 18, categoryId: C.music?.id ?? null, accountId: card.id, nextBillingDate: nextOn(18) },
     { userId, name: "Gym membership", amountMinor: m(40), currency, frequency: "monthly", billingDay: 5, categoryId: C.gym?.id ?? null, accountId: everyday.id, nextBillingDate: nextOn(5) },
-    { userId, name: "Cloud storage", amountMinor: m(29.99), currency, frequency: "yearly", billingDay: 14, categoryId: C.streaming?.id ?? null, accountId: card.id, nextBillingDate: iso(addDays(today, 64)) },
+    { userId, name: "Cloud storage", amountMinor: m(29.99), currency, frequency: "yearly", billingDay: 14, categoryId: C.cloud?.id ?? null, accountId: card.id, nextBillingDate: iso(addDays(today, 64)) },
   ]);
 
   // Debts, with last month's payments

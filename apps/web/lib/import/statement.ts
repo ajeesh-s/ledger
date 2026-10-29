@@ -578,7 +578,173 @@ export function buildCategoryMemory(history: { note?: string | null; categoryId?
   return memory;
 }
 
-export function suggestCategory(memory: Map<string, string>, description: string, amount: number): string | null {
+/**
+ * The user's own history wins; when it has nothing for this merchant and `categories` is given, falls
+ * back to keyword matching against the default category names (suggestCategoryByKeywords).
+ */
+export function suggestCategory(
+  memory: Map<string, string>,
+  description: string,
+  amount: number,
+  categories?: readonly CategoryOption[]
+): string | null {
   if (!description) return null;
-  return memory.get(`${amount < 0 ? "out" : "in"}|${merchantKey(description)}`) ?? null;
+  const remembered = memory.get(`${amount < 0 ? "out" : "in"}|${merchantKey(description)}`);
+  if (remembered) return remembered;
+  return categories ? suggestCategoryByKeywords(description, amount, categories) : null;
+}
+
+// ─── Keyword categorisation ─────────────────────────────────────────────────
+//
+// When the user's own history has nothing for a merchant, guess from well-known merchant names and
+// words (Sweden, India, UK and global). Rules map to the default category names (see
+// STATIC_DEFAULT_CATEGORIES in @ledger/core) and only fire when the user still has an active category
+// with that name and kind — renamed or hidden categories are simply skipped.
+//
+// Keywords are matched against the normalised description as whole words/phrases; a trailing "*"
+// matches any word starting with it ("mcdonald*" → "mcdonalds"). Order matters: the first match wins,
+// so specific rules (food delivery, grocery delivery) come before broad ones (taxi, supermarket).
+
+type KeywordRule = readonly [kind: "expense" | "income", category: string, keywords: readonly string[]];
+
+export const CATEGORY_KEYWORD_RULES: readonly KeywordRule[] = [
+  // ── Expenses ──
+  ["expense", "Grocery Delivery", ["mathem", "ocado", "bigbasket", "blinkit", "zepto", "instamart", "swiggy instamart", "getir", "amazon fresh", "oda"]],
+  ["expense", "Food Delivery", ["foodora", "wolt", "uber eats", "ubereats", "deliveroo", "just eat", "justeat", "swiggy", "zomato", "doordash", "grubhub", "bolt food"]],
+  ["expense", "Alcohol & Tobacco", ["systembolaget", "off licence", "liquor*", "wine shop", "tobacco*", "tobak*"]],
+  ["expense", "Bakery & Deli", ["bakery", "bageri*", "konditori*", "butcher*", "deli", "fishmonger*"]],
+  ["expense", "Supermarket", ["ica", "ica maxi", "ica kvantum", "ica supermarket", "coop", "willys", "hemkop", "lidl", "aldi", "tesco*", "sainsbury*", "asda", "morrisons", "waitrose", "netto", "city gross", "dmart", "d mart", "big bazaar", "reliance fresh", "reliance smart", "more retail", "spar", "walmart", "kroger", "carrefour", "co op", "supermarket*", "grocery", "groceries", "livs"]],
+  ["expense", "Fresh Produce & Markets", ["farmers market", "greengrocer*", "frukt", "market hall", "saluhall*"]],
+  ["expense", "Coffee & Snacks", ["starbucks", "espresso house", "costa coffee", "costa", "pret", "pret a manger", "caffe nero", "cafe coffee day", "chaayos", "third wave coffee", "waynes coffee", "coffee", "kaffe*", "cafe", "fika"]],
+  ["expense", "Fast Food", ["mcdonald*", "burger king", "max burgers", "max hamburgare*", "kfc", "subway", "domino*", "pizza hut", "greggs", "five guys", "taco bell", "wendys"]],
+  ["expense", "Bars & Nightlife", ["pub", "bar", "brewdog", "wetherspoon*", "nightclub", "nattklubb"]],
+  ["expense", "Restaurants & Takeaway", ["restaurant*", "restaurang*", "ristorante", "trattoria", "pizzeria", "sushi", "takeaway", "bistro", "grill", "dhaba", "biryani", "brasserie"]],
+  ["expense", "Fuel & EV Charging", ["circle k", "preem", "okq8", "st1", "ingo", "shell", "bp", "esso", "texaco", "indian oil", "iocl", "hpcl", "hp petrol", "bharat petroleum", "bpcl", "petrol", "fuel", "diesel", "supercharger", "ionity", "chargepoint", "ev charging", "laddning"]],
+  ["expense", "Parking & Tolls", ["parking", "parkering", "easypark", "ringgo", "apcoa", "q park", "fastag", "toll", "congestion charge", "dart charge", "trangselskatt", "aimo park"]],
+  ["expense", "Public Transport", ["sl", "sl reskassa", "storstockholms lokaltrafik", "vasttrafik", "skanetrafiken", "ostgotatrafiken", "ul", "tfl", "transport for london", "oyster", "dmrc", "delhi metro", "namma metro", "bmtc", "best bus", "tunnelbana"]],
+  ["expense", "Train & Coach", ["sj", "trainline", "national rail", "lner", "avanti", "gwr", "irctc", "flixbus", "megabus", "national express", "vy", "mtrx", "snalltaget", "redbus"]],
+  ["expense", "Bike & E-Scooter", ["voi", "lime", "tier", "santander cycles", "citybikes", "yulu"]],
+  ["expense", "Taxi & Rideshare", ["uber", "bolt", "lyft", "taxi", "ola", "olacabs", "rapido", "addison lee", "cabonline", "freenow", "free now", "blue line"]],
+  ["expense", "Car Service & Repairs", ["mekonomen", "kwik fit", "halfords", "car service", "bilverkstad", "dackbyte", "tyre*"]],
+  ["expense", "Vehicle Tax & Inspection", ["bilprovning*", "besiktning*", "dvla", "vehicle tax", "fordonsskatt", "mot test"]],
+  ["expense", "Car Wash & Accessories", ["car wash", "biltvatt"]],
+  ["expense", "Rent & Mortgage", ["rent", "hyra", "hyresavi", "mortgage", "bolan", "landlord", "house rent"]],
+  ["expense", "Council & Property Tax", ["council tax", "property tax", "fastighetsavgift", "fastighetsskatt"]],
+  ["expense", "Internet & Broadband", ["broadband", "bredband*", "fiber", "fibre", "bahnhof", "comhem", "com hem", "virgin media", "jio fiber", "airtel xstream", "act fibernet", "hathway"]],
+  ["expense", "Mobile & Phone", ["telia", "tele2", "telenor", "hallon", "comviq", "fello", "vodafone", "giffgaff", "o2", "three", "lebara", "lycamobile", "airtel", "jio", "recharge", "prepaid", "mobile bill", "mobilabonnemang"]],
+  ["expense", "Electricity & Heating", ["electricity", "vattenfall", "fortum", "eon", "e on", "ellevio", "tibber", "octopus energy", "british gas", "edf", "ovo", "bescom", "tata power", "adani electricity", "bses", "msedcl", "fjarrvarme", "district heating", "elrakning", "elavtal"]],
+  ["expense", "Gas & LPG", ["lpg", "indane", "hp gas", "bharat gas", "gas bill", "calor"]],
+  ["expense", "Water & Waste", ["water", "thames water", "severn trent", "anglian water", "united utilities", "sophamtning", "vatten och avlopp", "waste"]],
+  ["expense", "TV & Licence Fee", ["tv licence", "tv licensing", "tata play", "dish tv", "sky tv", "boxer"]],
+  ["expense", "TV & Video Streaming", ["netflix", "disney*", "hbo", "max com", "viaplay", "prime video", "hotstar", "jiocinema", "jiohotstar", "sonyliv", "zee5", "tv4 play", "apple tv", "now tv", "youtube premium", "skyshowtime"]],
+  ["expense", "Music & Audio", ["spotify", "apple music", "audible", "storytel", "bookbeat", "nextory", "deezer", "tidal", "gaana", "jiosaavn"]],
+  ["expense", "Cloud Storage", ["icloud", "google one", "dropbox", "onedrive"]],
+  ["expense", "Gaming Subscriptions", ["playstation plus", "xbox game pass", "game pass", "nintendo switch online"]],
+  ["expense", "Video Games", ["steam*", "playstation store", "playstation network", "nintendo eshop", "epic games", "xbox"]],
+  ["expense", "Software & Apps", ["apple com bill", "app store", "google play", "microsoft 365", "microsoft*", "adobe", "openai", "chatgpt", "canva", "notion"]],
+  ["expense", "News & Magazines", ["dagens nyheter", "svenska dagbladet", "aftonbladet plus", "expressen premium", "the guardian", "the times", "financial times", "the hindu", "times of india", "economist", "newspaper"]],
+  ["expense", "Gym & Fitness", ["gym", "sats", "nordic wellness", "friskis*", "puregym", "the gym group", "david lloyd", "cult fit", "cultfit", "anytime fitness", "fitness*", "actic"]],
+  ["expense", "Pharmacy & Prescriptions", ["apotek*", "kronans apotek", "boots", "lloyds pharmacy", "pharmacy", "chemist", "apollo pharmacy", "netmeds", "pharmeasy", "tata 1mg", "medplus"]],
+  ["expense", "Dentist", ["dentist", "tandlakar*", "folktandvarden", "tandvard*", "dental"]],
+  ["expense", "Optician & Eyewear", ["synsam", "specsavers", "optician*", "lenskart", "glasogon*", "vision express"]],
+  ["expense", "Doctor & Specialist", ["vardcentral*", "doctor", "clinic", "kry", "min doktor", "practo", "patientavgift", "lakarbesok"]],
+  ["expense", "Hospital & Tests", ["hospital", "sjukhus", "diagnostic*", "pathology", "lab test"]],
+  ["expense", "Hair & Barber", ["barber*", "frisor*", "salon", "hairdresser*"]],
+  ["expense", "Beauty & Cosmetics", ["kicks", "lyko", "sephora", "nykaa", "superdrug", "the body shop", "rituals"]],
+  ["expense", "Laundry & Dry Cleaning", ["laundry", "dry clean*", "tvatteri*", "kemtvatt"]],
+  ["expense", "Cleaning & Household Help", ["hemfrid", "stadning", "cleaning service", "urban company", "cleaner"]],
+  ["expense", "Moving & Storage", ["removals", "flyttfirma", "shurgard", "big yellow", "packers and movers", "self storage"]],
+  ["expense", "Clothing & Shoes", ["h m", "hm", "zara", "uniqlo", "primark", "kappahl", "lindex", "dressmann", "cos", "myntra", "ajio", "zalando", "boozt", "nike", "adidas", "shoes", "skor", "next"]],
+  ["expense", "Online Shopping", ["amazon*", "amzn*", "ebay", "flipkart", "meesho", "temu", "aliexpress", "shein", "cdon", "wish"]],
+  ["expense", "Books & Stationery", ["adlibris", "bokus", "akademibokhandeln", "waterstones", "crossword", "bookshop", "bokhandel*", "stationery"]],
+  ["expense", "Furniture & Decor", ["ikea", "jysk", "mio", "dunelm", "pepperfry", "urban ladder", "home centre", "hemtex"]],
+  ["expense", "DIY & Hardware", ["bauhaus", "jula", "byggmax", "hornbach", "b q", "screwfix", "toolstation", "wickes", "homebase", "k rauta", "hardware"]],
+  ["expense", "Garden & Plants", ["plantagen", "blomsterlandet", "garden centre", "plantskola"]],
+  ["expense", "Department & Variety Stores", ["clas ohlson", "rusta", "biltema", "normal", "dollarstore", "poundland", "b m", "argos", "john lewis", "marks spencer", "target", "costco", "ahlens"]],
+  ["expense", "Computers & Accessories", ["elgiganten", "mediamarkt", "media markt", "netonnet", "webhallen", "inet", "komplett", "currys", "croma", "reliance digital", "vijay sales", "apple store"]],
+  ["expense", "Childcare & Nursery", ["forskola*", "forskoleavgift", "nursery", "daycare", "creche", "childcare"]],
+  ["expense", "Student Loan", ["csn", "student loans company", "slc"]],
+  ["expense", "Tuition & School Fees", ["school fee*", "tuition", "university", "college fee*"]],
+  ["expense", "Vet", ["vet", "veterinar*", "djursjukhus*", "evidensia", "anicura", "vets4pets"]],
+  ["expense", "Pet Supplies", ["pets at home", "zooplus", "arken zoo", "musti", "heads up for tails", "supertails"]],
+  ["expense", "Cinema & Theatre", ["cinema", "filmstaden", "sf bio", "odeon", "vue", "cineworld", "pvr", "inox", "theatre", "teater*"]],
+  ["expense", "Concerts & Events", ["ticketmaster", "tickster", "bookmyshow", "eventim", "live nation", "axs"]],
+  ["expense", "Days Out & Attractions", ["museum", "zoo", "skansen", "grona lund", "liseberg", "theme park"]],
+  ["expense", "Flights", ["sas", "norwegian", "ryanair", "easyjet", "british airways", "indigo", "air india", "vistara", "akasa", "spicejet", "lufthansa", "klm", "emirates", "airline*", "flight*", "flyg*"]],
+  ["expense", "Accommodation", ["hotel*", "booking com", "airbnb", "expedia", "hotels com", "oyo", "scandic", "premier inn", "travelodge", "hostel*", "hilton", "marriott"]],
+  ["expense", "Car Hire & Transfers", ["hertz", "avis", "europcar", "sixt", "car hire", "car rental", "biluthyrning"]],
+  ["expense", "Cash & ATM", ["atm", "cash withdrawal", "uttag", "bankomat", "kontantuttag"]],
+  ["expense", "Bank Fees", ["bank fee*", "account fee*", "monthly fee", "kontoavgift", "arsavgift", "kortavgift", "card fee"]],
+  ["expense", "Interest Charges", ["interest charge*", "overdraft interest", "ranta", "debit interest"]],
+  ["expense", "Taxes", ["skatteverket", "restskatt", "hmrc", "income tax", "tax payment", "advance tax"]],
+  ["expense", "FX & Transfer Fees", ["wise", "western union", "remitly", "moneygram", "currency exchange", "forex", "fx fee", "valutavaxling"]],
+  ["expense", "EMI & Buy Now Pay Later", ["klarna", "afterpay", "clearpay", "paypal pay in 3", "emi", "simpl", "lazypay", "zestmoney", "resurs", "qliro"]],
+  ["expense", "Credit Card Payment", ["credit card payment", "card repayment", "kreditkort*", "amex payment", "creditcard"]],
+  ["expense", "Personal Loan", ["loan repayment", "privatlan", "lan", "amortering"]],
+  ["expense", "Pension Contributions", ["pension*", "ppm", "nps"]],
+  ["expense", "Crypto", ["coinbase", "binance", "kraken", "crypto*", "bitcoin", "wazirx", "coindcx", "safello"]],
+  ["expense", "Investments", ["avanza", "nordnet", "vanguard", "hargreaves lansdown", "trading 212", "freetrade", "zerodha", "groww", "upstox", "sip", "mutual fund*", "etf", "fondspar*"]],
+  ["expense", "Savings Transfer", ["savings", "sparkonto", "transfer to savings", "isa", "buffert"]],
+  ["expense", "Income Protection", ["a kassa", "akassa", "inkomstforsakring", "unemployment insurance"]],
+  ["expense", "Union & Professional Fees", ["fackavgift", "union dues", "unionen", "medlemsavgift fack*"]],
+  ["expense", "Life Insurance", ["life insurance", "lic", "livforsakring"]],
+  ["expense", "Vehicle Insurance", ["car insurance", "motor insurance", "bilforsakring", "trafikforsakring"]],
+  ["expense", "Health Insurance", ["health insurance", "sjukvardsforsakring", "bupa", "star health"]],
+  ["expense", "Home & Contents Insurance", ["home insurance", "contents insurance", "hemforsakring", "villaforsakring"]],
+  ["expense", "Charity & Donations", ["charity", "donation", "unicef", "red cross", "rada korset", "radda barnen", "lakare utan granser", "oxfam", "gofundme", "insamling*", "giveindia"]],
+  ["expense", "Religious Giving", ["church", "kyrkoavgift", "temple", "mosque", "gurudwara", "zakat", "tithe"]],
+  ["expense", "Pocket Money", ["pocket money", "veckopeng", "manadspeng"]],
+  ["expense", "Hobbies & Crafts", ["panduro", "hobbycraft", "hobby*"]],
+  // ── Income ──
+  ["income", "Bonus & Commission", ["bonus", "commission", "provision"]],
+  ["income", "Overtime", ["overtime", "overtid*"]],
+  ["income", "Child Benefit", ["barnbidrag", "child benefit"]],
+  ["income", "Parental Leave Pay", ["foraldrapenning", "parental pay", "maternity", "paternity"]],
+  ["income", "Sickness Benefit", ["sjukpenning", "sickness benefit", "sjukersattning"]],
+  ["income", "Unemployment Benefit", ["a kassa", "akassa", "jobseeker*", "unemployment", "arbetsloshetsersattning"]],
+  ["income", "Housing Benefit", ["bostadsbidrag", "housing benefit"]],
+  ["income", "Grants & Scholarships", ["csn", "scholarship", "bursary", "studiebidrag"]],
+  ["income", "State Pension", ["pensionsmyndigheten", "state pension", "dwp pension"]],
+  ["income", "Workplace Pension", ["pension*", "tjanstepension", "epfo", "provident fund"]],
+  ["income", "Tax Refund", ["skatteaterbaring", "tax refund", "hmrc refund", "income tax refund", "skatteverket"]],
+  ["income", "Dividends", ["dividend*", "utdelning"]],
+  ["income", "Interest", ["interest", "ranta", "int pd", "int cr", "sb int"]],
+  ["income", "Cashback & Rewards", ["cashback", "reward*", "bonuspoang"]],
+  ["income", "Expense Reimbursements", ["reimburse*", "utlagg", "expense claim", "expenses"]],
+  ["income", "Purchase Refunds", ["refund*", "aterbetalning", "return*", "retur"]],
+  ["income", "Rental Income", ["rent received", "rental income", "hyresintakt*", "tenant"]],
+  ["income", "Freelance Projects", ["invoice*", "faktura", "upwork", "fiverr", "toptal"]],
+  ["income", "Sold Items", ["blocket", "vinted", "tradera", "olx", "facebook marketplace", "sold"]],
+  ["income", "Salary & Wages", ["salary", "salary credit", "sal cr", "lon", "loneutbetalning", "payroll", "wages", "wage"]],
+];
+
+const COMPILED_RULES = CATEGORY_KEYWORD_RULES.map(([kind, name, keywords]) => {
+  const escape = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  const alternatives = keywords.map((k) => (k.endsWith("*") ? `${escape(k.slice(0, -1))}[a-z0-9]*` : escape(k)));
+  return { kind, name: name.toLowerCase(), re: new RegExp(`(?:^| )(?:${alternatives.join("|")})(?= |$)`) };
+});
+
+export type CategoryOption = { id: string; name: string; kind: string; isArchived?: boolean | null };
+
+/**
+ * Guesses a category from merchant names and words in the description. Money out only matches expense
+ * categories and money in only income ones. Returns null when nothing matches or the user doesn't have
+ * a matching (active) category.
+ */
+export function suggestCategoryByKeywords(description: string, amount: number, categories: readonly CategoryOption[]): string | null {
+  if (!description || !amount) return null;
+  const text = normalise(description);
+  if (!text) return null;
+  const kind = amount < 0 ? "expense" : "income";
+  const byName = new Map<string, string>();
+  for (const c of categories) {
+    const k = `${c.kind}:${c.name.trim().toLowerCase()}`;
+    if (!c.isArchived && !byName.has(k)) byName.set(k, c.id);
+  }
+  for (const rule of COMPILED_RULES) {
+    if (rule.kind !== kind) continue;
+    const id = byName.get(`${kind}:${rule.name}`);
+    if (id && rule.re.test(text)) return id;
+  }
+  return null;
 }

@@ -4,7 +4,6 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import Link from "next/link";
 import type { Route } from "next";
 import {
-  Check,
   Heart,
   Palette,
   Pencil,
@@ -21,7 +20,11 @@ import { checkAmount, checkInt, checkName, focusFirstError, toAmountInput } from
 import { toast } from "@/lib/toast";
 import { useCurrency } from "@/lib/currency-context";
 import { cn } from "@/lib/utils";
-import { CategoryAvatar, CATEGORY_ICON_LIBRARY } from "@/components/CategoryAvatar";
+import { CategoryAvatar } from "@/components/CategoryAvatar";
+import { CategoryAppearanceField, preloadAvatarLibrary } from "@/components/CategoryAvatarPicker";
+import { compareCategories } from "@/components/CategorySelect";
+import { DEFAULT_CATEGORY_COLOUR, HEX_COLOUR_RE } from "@/lib/category-colours";
+import { DEFAULT_ICON_KEY, isValidAvatarKey } from "@/lib/category-icon-keys";
 import { ThemeToggle } from "@/components/ThemeToggle";
 import { PROFILE_UPDATED_EVENT } from "@/components/AppShellNavigation";
 import { DonateButton } from "@/components/Support";
@@ -54,24 +57,7 @@ const POPULAR_CURRENCIES = ["GBP", "EUR", "USD", "SEK", "NOK", "DKK", "CHF", "CA
 
 const SORTED_CURRENCIES = [...STATIC_WORLD_CURRENCIES].sort((a, b) => a.code.localeCompare(b.code));
 
-const COLOUR_PRESETS = [
-  "#EF4444",
-  "#F59E0B",
-  "#10B981",
-  "#06B6D4",
-  "#3B82F6",
-  "#6366F1",
-  "#8B5CF6",
-  "#EC4899",
-  "#64748B",
-  "#8A3044",
-];
-
 const CURRENCY_CODES = new Set(SORTED_CURRENCIES.map((c) => c.code));
-
-const ICON_KEYS = new Set(CATEGORY_ICON_LIBRARY.map((i) => i.key));
-
-const HEX_COLOUR_RE = /^#(?:[0-9a-f]{3}|[0-9a-f]{6})$/i;
 
 type Errors = Record<string, string | undefined>;
 
@@ -528,8 +514,8 @@ function CategoriesSection({
   const [editingCategory, setEditingCategory] = useState<any | null>(null);
   const [catName, setCatName] = useState("");
   const [catKind, setCatKind] = useState<"expense" | "income">("expense");
-  const [catIconKey, setCatIconKey] = useState("IconTag");
-  const [catColour, setCatColour] = useState("#10B981");
+  const [catIconKey, setCatIconKey] = useState(DEFAULT_ICON_KEY);
+  const [catColour, setCatColour] = useState(DEFAULT_CATEGORY_COLOUR);
   const [catParentId, setCatParentId] = useState<string>("none");
   const [saving, setSaving] = useState(false);
   const [catErrors, setCatErrors] = useState<Errors>({});
@@ -552,10 +538,15 @@ function CategoriesSection({
   // Ordered: each top-level category followed by its subcategories.
   const rows = useMemo(() => {
     const q = search.trim().toLowerCase();
-    const ofKind = categories.filter((c) => c.kind === kindFilter);
+    const ofKind = categories.filter((c) => c.kind === kindFilter).sort(compareCategories);
     if (q) {
       return ofKind
-        .filter((c) => String(c.name).toLowerCase().includes(q))
+        .filter(
+          (c) =>
+            String(c.name).toLowerCase().includes(q) ||
+            String(c.description ?? "").toLowerCase().includes(q) ||
+            String(byId.get(c.parentId)?.name ?? "").toLowerCase().includes(q)
+        )
         .map((c) => ({ cat: c, depth: c.parentId ? 1 : 0 }));
     }
     const ids = new Set(ofKind.map((c) => c.id));
@@ -566,20 +557,21 @@ function CategoriesSection({
       for (const child of ofKind.filter((c) => c.parentId === t.id)) out.push({ cat: child, depth: 1 });
     }
     return out;
-  }, [categories, kindFilter, search]);
+  }, [categories, kindFilter, search, byId]);
 
   const parentCategories = categories.filter(
     (c) => !c.parentId && c.kind === catKind && c.id !== editingCategory?.id
-  );
+  ).sort(compareCategories);
 
   const openCreateCategory = () => {
     setEditingCategory(null);
     setCatName("");
     setCatKind(kindFilter);
-    setCatIconKey("IconTag");
-    setCatColour("#10B981");
+    setCatIconKey(DEFAULT_ICON_KEY);
+    setCatColour(DEFAULT_CATEGORY_COLOUR);
     setCatParentId("none");
     setCatErrors({});
+    void preloadAvatarLibrary();
     setModalOpened(true);
   };
 
@@ -587,10 +579,11 @@ function CategoriesSection({
     setEditingCategory(cat);
     setCatName(cat.name);
     setCatKind(cat.kind);
-    setCatIconKey(cat.iconKey || "IconTag");
-    setCatColour(cat.colour || "#10B981");
+    setCatIconKey(cat.iconKey || DEFAULT_ICON_KEY);
+    setCatColour(cat.colour || DEFAULT_CATEGORY_COLOUR);
     setCatParentId(cat.parentId || "none");
     setCatErrors({});
+    void preloadAvatarLibrary();
     setModalOpened(true);
   };
 
@@ -640,9 +633,9 @@ function CategoriesSection({
       }
     }
 
-    // Icons outside the picker are only fine if the category already had them (some defaults do).
-    if (!ICON_KEYS.has(catIconKey) && catIconKey !== editingCategory?.iconKey) {
-      errors.icon = "Pick an icon.";
+    // Any lucide icon or a single emoji is fine; anything unparseable falls back to the tag icon.
+    if (catIconKey !== editingCategory?.iconKey && !isValidAvatarKey(catIconKey)) {
+      errors.icon = "Pick an icon or emoji.";
     }
     if (!HEX_COLOUR_RE.test(catColour)) errors.colour = "Pick a colour.";
 
@@ -760,7 +753,13 @@ function CategoriesSection({
                   <CategoryAvatar iconKey={cat.iconKey} colour={cat.colour} size={depth === 1 && !search ? 32 : 36} />
                   <span className="min-w-0 flex-1">
                     <span className="block truncate text-sm font-medium text-fg">{cat.name}</span>
-                    {search && parent && <span className="block truncate text-xs text-fg-3">in {parent.name}</span>}
+                    {(search && parent) || cat.description ? (
+                      <span className="block truncate text-xs text-fg-3">
+                        {search && parent ? `in ${parent.name}` : ""}
+                        {search && parent && cat.description ? " · " : ""}
+                        {cat.description}
+                      </span>
+                    ) : null}
                   </span>
                   {cat.isSystemDefault ? (
                     <Badge variant="secondary" className="hidden sm:inline-flex">
@@ -809,17 +808,6 @@ function CategoriesSection({
               void handleSaveCategory();
             }}
           >
-            <div className="flex items-center gap-3 rounded-xl bg-surface-2/60 p-3">
-              <CategoryAvatar iconKey={catIconKey} colour={catColour} size={40} />
-              <div className="min-w-0">
-                <p className="truncate text-sm font-medium text-fg">{catName.trim() || "New category"}</p>
-                <p className="text-xs text-fg-3">
-                  {catKind === "expense" ? "Expense" : "Income"}
-                  {catParentId !== "none" && ` · in ${byId.get(catParentId)?.name ?? ""}`}
-                </p>
-              </div>
-            </div>
-
             <Field label="Name" htmlFor="cat-name" error={catErrors.name}>
               <Input
                 id="cat-name"
@@ -876,83 +864,22 @@ function CategoriesSection({
               </Field>
             </div>
 
-            <Field label="Icon" error={catErrors.icon}>
-              <div
-                id="cat-icon"
-                tabIndex={-1}
-                className="grid grid-cols-8 gap-1.5 rounded-lg outline-none"
-                role="radiogroup"
-                aria-label="Icon"
-                aria-invalid={!!catErrors.icon}
-              >
-                {CATEGORY_ICON_LIBRARY.map((item) => {
-                  const Icon = item.icon;
-                  const active = item.key === catIconKey;
-                  return (
-                    <button
-                      key={item.key}
-                      type="button"
-                      role="radio"
-                      aria-checked={active}
-                      aria-label={item.label}
-                      title={item.label}
-                      onClick={() => {
-                        setCatIconKey(item.key);
-                        clearCatError("icon");
-                      }}
-                      className={cn(
-                        "grid aspect-square place-items-center rounded-lg border transition-colors",
-                        active
-                          ? "border-accent bg-surface-2 text-fg"
-                          : "border-transparent text-fg-2 hover:bg-surface-2 hover:text-fg"
-                      )}
-                    >
-                      <Icon className="size-4" />
-                    </button>
-                  );
-                })}
-              </div>
-            </Field>
-
-            <Field label="Colour" error={catErrors.colour}>
-              <div id="cat-colour" tabIndex={-1} className="flex flex-wrap items-center gap-2 rounded-lg outline-none">
-                {COLOUR_PRESETS.map((hex) => {
-                  const active = hex.toLowerCase() === catColour.toLowerCase();
-                  return (
-                    <button
-                      key={hex}
-                      type="button"
-                      aria-label={`Colour ${hex}`}
-                      aria-pressed={active}
-                      onClick={() => {
-                        setCatColour(hex);
-                        clearCatError("colour");
-                      }}
-                      className={cn(
-                        "grid size-8 place-items-center rounded-full ring-offset-2 ring-offset-surface transition-shadow",
-                        active && "ring-2 ring-fg"
-                      )}
-                      style={{ backgroundColor: hex }}
-                    >
-                      {active && <Check className="size-4" style={{ color: "#fff" }} />}
-                    </button>
-                  );
-                })}
-                <label className="relative grid size-8 cursor-pointer place-items-center overflow-hidden rounded-full border border-dashed border-line-strong text-fg-3 hover:text-fg">
-                  <Plus className="size-4" />
-                  <span className="sr-only">Custom colour</span>
-                  <input
-                    type="color"
-                    value={catColour}
-                    onChange={(e) => {
-                      setCatColour(e.target.value);
-                      clearCatError("colour");
-                    }}
-                    className="absolute inset-0 cursor-pointer opacity-0"
-                  />
-                </label>
-              </div>
-            </Field>
+            <CategoryAppearanceField
+              iconKey={catIconKey}
+              colour={catColour}
+              name={catName}
+              subtitle={`${catKind === "expense" ? "Expense" : "Income"}${catParentId !== "none" ? ` · in ${byId.get(catParentId)?.name ?? ""}` : ""}`}
+              iconError={catErrors.icon}
+              colourError={catErrors.colour}
+              onIconKeyChange={(k) => {
+                setCatIconKey(k);
+                clearCatError("icon");
+              }}
+              onColourChange={(c) => {
+                setCatColour(c);
+                clearCatError("colour");
+              }}
+            />
 
             <DialogFooter>
               <Button type="button" variant="outline" onClick={() => setModalOpened(false)}>

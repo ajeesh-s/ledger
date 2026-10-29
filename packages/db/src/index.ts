@@ -54,4 +54,5 @@ export type DB = typeof db;
 // Re-export schema and drizzle operators for convenience
 export * from "./schema/index";
 export { seed } from "./seed";
+export { upgradeCategoryTaxonomyV2, type TaxonomyUpgradeResult } from "./category-taxonomy";
 export { eq, and, or, gte, lte, desc, isNull, isNotNull, sql, inArray } from "drizzle-orm";

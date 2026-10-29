@@ -3,7 +3,7 @@
 
 import type { FastifyInstance } from "fastify";
 import { db, categories, transactions, userSubscriptions, budgetAllocations, budgetPeriods, eq, or, and, isNull } from "@ledger/db";
-import { STATIC_DEFAULT_CATEGORIES } from "@ledger/core";
+import { LEGACY_V1_DEFAULT_CATEGORIES, STATIC_DEFAULT_CATEGORIES } from "@ledger/core";
 import { requireAuth, type AuthenticatedRequest } from "../../middleware/auth.js";
 import { z } from "zod";
 import { colourField, iconKeyField, intField, nameField, parseBody, ValidationError } from "./validation.js";
@@ -70,7 +70,8 @@ export async function categoriesRoutes(app: FastifyInstance) {
     const userCategories = await db
       .select()
       .from(categories)
-      .where(eq(categories.userId, authReq.user.id));
+      .where(eq(categories.userId, authReq.user.id))
+      .orderBy(categories.sortOrder, categories.name);
 
     const activeUserCategories = userCategories.filter((c: any) => !c.isArchived);
     const archivedUserCategories = userCategories.filter((c: any) => c.isArchived);
@@ -123,6 +124,14 @@ export async function categoriesRoutes(app: FastifyInstance) {
     // copy with the same kind + name — unless the default is still referenced by their data, so nothing
     // ends up with an invisible category.
     const userNameKeys = new Set(activeUserCategories.map((c: any) => `${c.kind}:${c.name.toLowerCase()}`));
+    // Users who own a copy of the defaults (anyone who signed up after copies were introduced) manage
+    // their categories entirely through those copies, so a default they renamed (e.g. "Housing" → "Home")
+    // must not reappear next to it. Same threshold as the taxonomy migration.
+    const defaultNameKeys = new Set(
+      [...STATIC_DEFAULT_CATEGORIES, ...LEGACY_V1_DEFAULT_CATEGORIES].map((c) => `${c.kind}:${c.name.toLowerCase()}`)
+    );
+    const ownsDefaultCopies =
+      userCategories.filter((c: any) => defaultNameKeys.has(`${c.kind}:${c.name.toLowerCase()}`)).length >= 12;
     if (userNameKeys.size > 0) {
       const [txRefs, subRefs, allocRefs] = await Promise.all([
         db.selectDistinct({ id: transactions.categoryId }).from(transactions).where(eq(transactions.userId, authReq.user.id)),
@@ -135,7 +144,7 @@ export async function categoriesRoutes(app: FastifyInstance) {
       ]);
       const referenced = new Set([...txRefs, ...subRefs, ...allocRefs].map((r: any) => r.id).filter(Boolean));
       for (const [id, cat] of resultCategoriesMap) {
-        if (userNameKeys.has(`${cat.kind}:${cat.name.toLowerCase()}`) && !referenced.has(id)) {
+        if ((ownsDefaultCopies || userNameKeys.has(`${cat.kind}:${cat.name.toLowerCase()}`)) && !referenced.has(id)) {
           resultCategoriesMap.delete(id);
         }
       }
@@ -168,7 +177,8 @@ export async function categoriesRoutes(app: FastifyInstance) {
         name: body.name,
         iconKey: body.iconKey,
         colour: body.colour,
-        sortOrder: body.sortOrder ?? 0,
+        // Without an explicit order, new categories go after the defaults (numbered in steps of 10).
+        sortOrder: body.sortOrder ?? 10_000,
       })
       .returning();
 
@@ -258,7 +268,8 @@ export async function categoriesRoutes(app: FastifyInstance) {
           name: body.name ?? baseSource.name,
           iconKey: body.iconKey ?? baseSource.iconKey,
           colour: body.colour ?? baseSource.colour,
-          sortOrder: body.sortOrder ?? 0,
+          description: body.name && body.name !== baseSource.name ? null : (baseSource.description ?? null),
+          sortOrder: body.sortOrder ?? baseSource.sortOrder ?? 0,
         })
         .returning();
 
@@ -303,11 +314,13 @@ export async function categoriesRoutes(app: FastifyInstance) {
         .insert(categories)
         .values({
           userId: authReq.user.id,
-          parentId: baseSource.parentId,
+          // Static fallback defaults carry non-UUID parent ids that can't be stored.
+          parentId: baseSource.parentId && UUID_RE.test(baseSource.parentId) ? baseSource.parentId : null,
           kind: baseSource.kind,
           name: baseSource.name,
           iconKey: baseSource.iconKey,
           colour: baseSource.colour,
+          sortOrder: baseSource.sortOrder ?? 0,
           isArchived: true,
         });
 

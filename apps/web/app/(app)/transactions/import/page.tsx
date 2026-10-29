@@ -221,7 +221,7 @@ export default function ImportStatementPage() {
         currency
       ).map((r) => {
         const amt = Number(r.amount);
-        const suggestion = Number.isFinite(amt) ? suggestCategory(memory, r.description, amt) : null;
+        const suggestion = Number.isFinite(amt) ? suggestCategory(memory, r.description, amt, categories) : null;
         return { ...r, categoryId: suggestion && validCats.has(suggestion) ? suggestion : null };
       });
 

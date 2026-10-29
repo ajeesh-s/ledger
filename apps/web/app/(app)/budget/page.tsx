@@ -23,6 +23,7 @@ import { checkAmount, focusFirstError } from "@/lib/validation";
 import { useLedgerRefresh } from "@/lib/use-ledger-refresh";
 import { cn } from "@/lib/utils";
 import { CategoryAvatar } from "@/components/CategoryAvatar";
+import { compareCategories } from "@/components/CategorySelect";
 import { Card } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Switch } from "@/components/ui/switch";
@@ -347,7 +348,9 @@ export default function BudgetPage() {
     const visible = rows.filter((r) =>
       filter === "overspent" ? r.isOver : filter === "budgeted" ? r.allocated > 0 || r.spent > 0 : true
     );
-    const topLevel = categories.filter((c) => !c.parentId || !categories.some((p) => p.id === c.parentId));
+    const topLevel = categories
+      .filter((c) => !c.parentId || !categories.some((p) => p.id === c.parentId))
+      .sort(compareCategories);
     return topLevel
       .map((parent) => {
         const items = visible
@@ -357,7 +360,7 @@ export default function BudgetPage() {
             if (a.unbudgeted !== b.unbudgeted) return a.unbudgeted ? -1 : 1;
             if (a.cat.id === parent.id) return -1;
             if (b.cat.id === parent.id) return 1;
-            return String(a.cat.name).localeCompare(String(b.cat.name));
+            return compareCategories(a.cat, b.cat);
           });
         const allocated = items.reduce((s, r) => s + r.allocated, 0);
         const spent = items.reduce((s, r) => s + r.spent, 0);
@@ -636,7 +639,10 @@ export default function BudgetPage() {
               groups.map((g) => (
                 <Card key={g.parent.id} className="p-0 sm:p-0">
                   <div className="flex items-center justify-between gap-3 border-b border-line px-4 py-3 sm:px-5">
-                    <h3 className="truncate text-sm font-semibold text-fg">{g.parent.name}</h3>
+                    <h3 className="flex min-w-0 items-center gap-2 text-sm font-semibold text-fg">
+                      <CategoryAvatar iconKey={g.parent.iconKey} colour={g.parent.colour} size={24} variant="soft" />
+                      <span className="truncate">{g.parent.name}</span>
+                    </h3>
                     <span className="num shrink-0 text-xs text-fg-3">
                       {money(g.spent)} of {money(g.allocated)}
                     </span>

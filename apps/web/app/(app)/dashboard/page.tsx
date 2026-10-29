@@ -154,6 +154,7 @@ export default function DashboardPage() {
     if (rest.length) {
       top.push({
         name: `Other (${rest.length})`,
+        other: true,
         value: rest.reduce((s, c) => s + c.value, 0),
         colour: "var(--chart-8)",
       });
@@ -169,6 +170,12 @@ export default function DashboardPage() {
   }, [data]);
 
   const categoryById = useMemo(() => new Map(categories.map((c) => [c.id, c])), [categories]);
+  // Spending slices only carry name + colour; match them back to categories for the icon.
+  const categoryByName = useMemo(() => {
+    const m = new Map<string, (typeof categories)[number]>();
+    for (const c of categories) if (c.kind !== "income" && !m.has(c.name)) m.set(c.name, c);
+    return m;
+  }, [categories]);
   const netMinor = Number(data?.netCashflowMinor ?? 0);
   const periodLabel = TIMEFRAME_LABEL[timeframe];
 
@@ -351,8 +358,13 @@ export default function DashboardPage() {
                 {slices.items.map((s: any) => (
                   <li key={s.name} className="space-y-1.5">
                     <div className="flex items-center justify-between gap-3 text-sm">
-                      <span className="flex min-w-0 items-center gap-2">
-                        <span className="size-2.5 shrink-0 rounded-full" style={{ backgroundColor: s.colour }} />
+                      <span className="flex min-w-0 items-center gap-2.5">
+                        <CategoryAvatar
+                          iconKey={s.other ? "IconShapes" : categoryByName.get(s.name)?.iconKey}
+                          colour={s.colour}
+                          size={28}
+                          variant="soft"
+                        />
                         <span className="truncate text-fg">{s.name}</span>
                       </span>
                       <span className="flex shrink-0 items-baseline gap-2">
@@ -469,11 +481,17 @@ export default function DashboardPage() {
           />
         ) : (
           <div className="stagger grid gap-2 sm:grid-cols-2 lg:grid-cols-3">
-            {(data?.subscriptions ?? []).slice(0, 6).map((sub: any) => (
+            {(data?.subscriptions ?? []).slice(0, 6).map((sub: any) => {
+              const subCat = sub.categoryId ? categoryById.get(sub.categoryId) : null;
+              return (
               <div key={sub.id} className="lift flex items-center gap-3 rounded-xl border border-transparent bg-surface-2/60 p-3">
-                <span className="grid size-9 place-items-center rounded-xl bg-surface text-fg-2 shadow-card">
-                  <CalendarDays className="size-4" />
-                </span>
+                {subCat ? (
+                  <CategoryAvatar iconKey={subCat.iconKey} colour={subCat.colour} size={36} />
+                ) : (
+                  <span className="grid size-9 shrink-0 place-items-center rounded-xl bg-surface text-fg-2 shadow-card">
+                    <CalendarDays className="size-4" />
+                  </span>
+                )}
                 <div className="min-w-0 flex-1">
                   <p className="truncate text-sm font-medium text-fg">{sub.name}</p>
                   <p className="text-xs capitalize text-fg-3">
@@ -485,7 +503,8 @@ export default function DashboardPage() {
                   {money(sub.amountMinor)}
                 </Badge>
               </div>
-            ))}
+              );
+            })}
           </div>
         )}
       </Card>

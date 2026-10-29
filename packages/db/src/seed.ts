@@ -1,5 +1,6 @@
 import { db, users, accounts as authAccounts, categories, eq, and, isNull, sql } from "./index";
 import { STATIC_DEFAULT_CATEGORIES } from "@ledger/core";
+import { upgradeCategoryTaxonomyV2 } from "./category-taxonomy";
 import { randomBytes, randomUUID, scryptSync, timingSafeEqual } from "crypto";
 
 /**
@@ -13,6 +14,8 @@ import { randomBytes, randomUUID, scryptSync, timingSafeEqual } from "crypto";
  *     2. the Super Admin account — only if missing. Its password is set once, on creation,
  *        and never reset by later releases.
  * - No demo users, accounts or transactions.
+ * - One-time data steps (runOnce) may rename or restyle un-customised default categories in place
+ *   (see category-taxonomy.ts) — ids are kept, so every transaction, budget and subscription stays linked.
  *
  * Super Admin config:
  *   SUPERADMIN_EMAIL     (default admin@ledger.com)
@@ -353,45 +356,37 @@ export async function seed() {
   if (Number(systemCatCount) === 0) {
     console.log("📦 Seeding system default categories & subcategories...");
     const idMap = new Map<string, string>();
-
-    const topLevelDefs = STATIC_DEFAULT_CATEGORIES.filter((c) => !c.parentId);
-    for (const cat of topLevelDefs) {
-      const catUuid = randomUUID();
-      idMap.set(cat.id, catUuid);
-      await db.insert(categories).values({
-        id: catUuid,
-        userId: null,
-        parentId: null,
-        kind: cat.kind,
-        name: cat.name,
-        iconKey: cat.iconKey,
-        colour: cat.colour,
-        sortOrder: 0,
-      });
-    }
-
-    const subDefs = STATIC_DEFAULT_CATEGORIES.filter((c) => c.parentId);
-    for (const sub of subDefs) {
-      const parentUuid = idMap.get(sub.parentId!);
-      if (parentUuid) {
-        const subUuid = randomUUID();
-        idMap.set(sub.id, subUuid);
-        await db.insert(categories).values({
-          id: subUuid,
-          userId: null,
-          parentId: parentUuid,
-          kind: sub.kind,
-          name: sub.name,
-          iconKey: sub.iconKey,
-          colour: sub.colour,
-          sortOrder: 0,
-        });
-      }
-    }
+    for (const cat of STATIC_DEFAULT_CATEGORIES) idMap.set(cat.id, randomUUID());
+    const toRow = (cat: (typeof STATIC_DEFAULT_CATEGORIES)[number]) => ({
+      id: idMap.get(cat.id)!,
+      userId: null,
+      parentId: cat.parentId ? idMap.get(cat.parentId)! : null,
+      kind: cat.kind,
+      name: cat.name,
+      iconKey: cat.iconKey,
+      colour: cat.colour,
+      description: cat.description,
+      sortOrder: cat.sortOrder,
+    });
+    // Parents first (subcategories reference them), one insert each.
+    await db.insert(categories).values(STATIC_DEFAULT_CATEGORIES.filter((c) => !c.parentId).map(toRow));
+    await db.insert(categories).values(STATIC_DEFAULT_CATEGORIES.filter((c) => c.parentId).map(toRow));
     console.log(`✓ Seeded ${idMap.size} system default categories`);
   } else {
     console.log(`✓ System categories already exist (${systemCatCount} found) — skipping`);
   }
+
+  // Richer default categories (v2 taxonomy): renames the old defaults in place, adds the new ones to the
+  // system defaults and to every user's own copies. Never deletes; customised categories are left alone.
+  // See category-taxonomy.ts.
+  await runOnce("2026-10-category-taxonomy-v2", async () => {
+    const r = await upgradeCategoryTaxonomyV2(db);
+    console.log(
+      `✓ Category taxonomy v2: system ${r.system.updated} updated / ${r.system.inserted} added; ` +
+        `${r.usersUpgraded} users upgraded (${r.userRowsUpdated} updated / ${r.userRowsInserted} added), ` +
+        `${r.usersRenamedOnly} users on system defaults`
+    );
+  });
 
   // ==========================================
   // 3. Ensure the Super Admin exists (created once, never modified afterwards except to keep its role)

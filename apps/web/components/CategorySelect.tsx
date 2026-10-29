@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useState, useMemo, useRef, useEffect } from "react";
+import React, { useState, useMemo, useRef, useEffect, useId } from "react";
 import { CategoryAvatar } from "./CategoryAvatar";
 import { Search, ChevronDown, Check, Tag, X } from "lucide-react";
 import { cn } from "@/lib/utils";
@@ -14,6 +14,17 @@ export interface CategoryItem {
   colour?: string | null;
   description?: string | null;
   isSystemDefault?: boolean;
+  sortOrder?: number | null;
+}
+
+/** Display order everywhere: the taxonomy's sortOrder (essentials first), then name. */
+export function compareCategories(
+  a: { sortOrder?: number | null; name: string },
+  b: { sortOrder?: number | null; name: string }
+): number {
+  const sa = a.sortOrder ?? Number.MAX_SAFE_INTEGER;
+  const sb = b.sortOrder ?? Number.MAX_SAFE_INTEGER;
+  return sa - sb || a.name.localeCompare(b.name);
 }
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -27,6 +38,33 @@ export function dedupeCategories<T extends { id: string; name: string; kind: str
   const key = (c: T) => `${c.kind}::${c.name.trim().toLowerCase()}`;
   const withUuid = new Set(categories.filter((c) => UUID_RE.test(c.id)).map(key));
   return categories.filter((c) => UUID_RE.test(c.id) || !withUuid.has(key(c)));
+}
+
+interface CategoryOption {
+  id: string;
+  name: string;
+  depth: 0 | 1;
+  cat?: CategoryItem;
+  clear?: boolean;
+  /** Parent shown only for context because a child matched the search. */
+  dim?: boolean;
+  childCount?: number;
+}
+
+/** Bolds the part of `text` that matches the search query. */
+function Highlight({ text, query }: { text: string; query: string }) {
+  const q = query.trim();
+  const i = q ? text.toLowerCase().indexOf(q.toLowerCase()) : -1;
+  if (i < 0) return <>{text}</>;
+  return (
+    <>
+      {text.slice(0, i)}
+      <mark className="rounded-sm bg-transparent font-semibold text-inherit underline decoration-accent/50 decoration-2 underline-offset-2">
+        {text.slice(i, i + q.length)}
+      </mark>
+      {text.slice(i + q.length)}
+    </>
+  );
 }
 
 interface CategorySelectProps {
@@ -72,6 +110,7 @@ export function CategorySelect({
       setOpenUp(up);
       setListMaxHeight(Math.max(140, Math.min(256, (up ? above : below) - chrome)));
     }
+    setActiveChoice(-1);
     setOpen((prev) => !prev);
   };
   const [searchQuery, setSearchQuery] = useState("");
@@ -119,55 +158,82 @@ export function CategorySelect({
     return rawCategories.find((c) => c.id === selectedCategory.parentId);
   }, [rawCategories, selectedCategory]);
 
-  const filteredCategories = useMemo(() => {
-    return categories.filter((c) => {
-      if (selectedKindTab !== "all" && c.kind !== selectedKindTab) return false;
-
-      if (!searchQuery.trim()) return true;
-      const q = searchQuery.toLowerCase().trim();
-      const parentName = categories.find((p) => p.id === c.parentId)?.name.toLowerCase() || "";
-      return (
-        c.name.toLowerCase().includes(q) ||
-        parentName.includes(q) ||
-        (c.description && c.description.toLowerCase().includes(q))
-      );
-    });
-  }, [categories, searchQuery, selectedKindTab]);
-
-  const groupedStructure = useMemo(() => {
-    const topLevels = filteredCategories.filter((c) => !c.parentId);
-    const subCatsMap = new Map<string, CategoryItem[]>();
-
-    for (const c of filteredCategories) {
-      if (c.parentId) {
-        const list = subCatsMap.get(c.parentId) || [];
+  // Flat, ordered option list: each parent followed by its (indented) subcategories. When searching, a
+  // parent stays visible if any child matches, and a matching parent shows all of its children.
+  const options = useMemo(() => {
+    const q = searchQuery.trim().toLowerCase();
+    const ofKind = categories
+      .filter((c) => selectedKindTab === "all" || c.kind === selectedKindTab)
+      .sort(compareCategories);
+    const ids = new Set(ofKind.map((c) => c.id));
+    const children = new Map<string, CategoryItem[]>();
+    for (const c of ofKind) {
+      if (c.parentId && ids.has(c.parentId)) {
+        const list = children.get(c.parentId) ?? [];
         list.push(c);
-        subCatsMap.set(c.parentId, list);
+        children.set(c.parentId, list);
       }
     }
+    const matches = (c: CategoryItem) =>
+      !q || c.name.toLowerCase().includes(q) || (!!c.description && c.description.toLowerCase().includes(q));
+    const out: CategoryOption[] = [];
+    if (clearLabel && !q) out.push({ id: "", name: clearLabel, depth: 0, clear: true });
+    for (const top of ofKind) {
+      if (top.parentId && ids.has(top.parentId)) continue;
+      const kids = children.get(top.id) ?? [];
+      const topHit = matches(top);
+      const kidHits = topHit ? kids : kids.filter(matches);
+      if (!topHit && !kidHits.length) continue;
+      out.push({ id: top.id, name: top.name, depth: 0, cat: top, dim: !topHit, childCount: kids.length });
+      for (const k of kidHits) out.push({ id: k.id, name: k.name, depth: 1, cat: k });
+    }
+    return out;
+  }, [categories, searchQuery, selectedKindTab, clearLabel]);
 
-    const topLevelIds = new Set(topLevels.map((t) => t.id));
-    const orphanSubcats = filteredCategories.filter((c) => c.parentId && !topLevelIds.has(c.parentId));
+  // -1 = "automatic": the selected option, or the first real match while searching.
+  const [activeChoice, setActiveChoice] = useState(-1);
+  const listRef = useRef<HTMLDivElement>(null);
+  const listId = useId();
+  const autoIndex = useMemo(() => {
+    if (searchQuery.trim()) return Math.max(0, options.findIndex((o) => !o.dim));
+    return Math.max(0, options.findIndex((o) => o.id === (value ?? "")));
+  }, [options, searchQuery, value]);
+  const activeIndex = activeChoice >= 0 && activeChoice < options.length ? activeChoice : autoIndex;
+  const setActiveIndex = (next: number | ((i: number) => number)) =>
+    setActiveChoice(typeof next === "function" ? next(activeIndex) : next);
 
-    return {
-      groups: topLevels.map((top) => ({
-        parent: top,
-        subcategories: subCatsMap.get(top.id) || [],
-      })),
-      orphans: orphanSubcats,
-    };
-  }, [filteredCategories]);
+  useEffect(() => {
+    if (!open) return;
+    listRef.current?.querySelector<HTMLElement>(`[data-index="${activeIndex}"]`)?.scrollIntoView({ block: "nearest" });
+  }, [activeIndex, open]);
 
   const pick = (catId: string) => {
     onChange(catId);
     setOpen(false);
   };
 
-  const itemClass = (selected: boolean) =>
-    cn(
-      "flex w-full items-center justify-between gap-2 rounded-lg px-2 py-1.5 text-left text-sm transition-colors",
-      selected ? "bg-primary-subtle text-primary-subtle-fg" : "text-fg hover:bg-surface-2"
-    );
+  const onSearchKeyDown = (e: React.KeyboardEvent<HTMLInputElement>) => {
+    if (e.key === "ArrowDown" || e.key === "ArrowUp") {
+      e.preventDefault();
+      if (!options.length) return;
+      const step = e.key === "ArrowDown" ? 1 : -1;
+      setActiveIndex((i) => (i + step + options.length) % options.length);
+    } else if (e.key === "Home" && e.ctrlKey) {
+      setActiveIndex(0);
+    } else if (e.key === "End" && e.ctrlKey) {
+      setActiveIndex(options.length - 1);
+    } else if (e.key === "PageDown" || e.key === "PageUp") {
+      e.preventDefault();
+      const step = e.key === "PageDown" ? 8 : -8;
+      setActiveIndex((i) => Math.min(options.length - 1, Math.max(0, i + step)));
+    } else if (e.key === "Enter") {
+      e.preventDefault();
+      const opt = options[activeIndex];
+      if (opt) pick(opt.id);
+    } else if (e.key === "Tab") {
+      setOpen(false);
+    }
+  };
 
   const kindTabs: { value: "all" | "expense" | "income"; label: string }[] = [
     { value: "all", label: "All" },
@@ -184,6 +250,12 @@ export function CategorySelect({
         aria-expanded={open}
         aria-invalid={invalid || undefined}
         onClick={toggleOpen}
+        onKeyDown={(e) => {
+          if (!open && (e.key === "ArrowDown" || e.key === "ArrowUp")) {
+            e.preventDefault();
+            toggleOpen();
+          }
+        }}
         className={cn(
           "flex h-10 w-full items-center justify-between gap-2 rounded-xl border border-line bg-surface px-3 text-left text-sm shadow-card transition-[border-color,box-shadow] hover:border-line-strong focus:border-accent focus:outline-none focus:ring-4 focus:ring-accent/15",
           open && "border-accent ring-4 ring-accent/15",
@@ -221,16 +293,18 @@ export function CategorySelect({
               <input
                 type="text"
                 value={searchQuery}
-                onChange={(e) => setSearchQuery(e.target.value)}
-                onKeyDown={(e) => {
-                  if (e.key === "Enter") {
-                    e.preventDefault();
-                    const first = groupedStructure.groups[0]?.parent ?? groupedStructure.orphans[0];
-                    if (first) pick(first.id);
-                  }
+                onChange={(e) => {
+                  setSearchQuery(e.target.value);
+                  setActiveChoice(-1);
                 }}
+                onKeyDown={onSearchKeyDown}
                 placeholder="Search categories"
                 aria-label="Search categories"
+                role="combobox"
+                aria-expanded
+                aria-controls={listId}
+                aria-autocomplete="list"
+                aria-activedescendant={options[activeIndex] ? `${listId}-${activeIndex}` : undefined}
                 className="h-9 w-full rounded-lg border border-line bg-surface-2/60 pl-8 pr-3 text-sm text-fg placeholder:text-fg-3 focus:border-accent focus:outline-none"
                 autoFocus
               />
@@ -242,7 +316,10 @@ export function CategorySelect({
                   <button
                     key={t.value}
                     type="button"
-                    onClick={() => setSelectedKindTab(t.value)}
+                    onClick={() => {
+                      setSelectedKindTab(t.value);
+                      setActiveChoice(-1);
+                    }}
                     className={cn(
                       "h-7 flex-1 rounded-md text-xs font-medium transition-colors",
                       selectedKindTab === t.value ? "bg-surface text-fg shadow-card" : "text-fg-2 hover:text-fg"
@@ -255,70 +332,69 @@ export function CategorySelect({
             )}
           </div>
 
-          <div role="listbox" className="space-y-1 overflow-y-auto p-1.5" style={{ maxHeight: listMaxHeight }}>
-            {clearLabel && !searchQuery && (
-              <button type="button" onClick={() => pick("")} className={itemClass(!value)}>
-                <span className="flex items-center gap-2">
-                  <span className="grid size-6 place-items-center rounded-md bg-surface-2 text-fg-3">
-                    <X className="size-3.5" />
-                  </span>
-                  {clearLabel}
-                </span>
-                {!value && <Check className="size-4 shrink-0" />}
-              </button>
-            )}
-
-            {groupedStructure.groups.length === 0 && groupedStructure.orphans.length === 0 ? (
+          <div
+            ref={listRef}
+            id={listId}
+            role="listbox"
+            aria-label="Categories"
+            className="overflow-y-auto overscroll-contain p-1.5"
+            style={{ maxHeight: listMaxHeight }}
+          >
+            {options.length === 0 ? (
               <div className="py-6 text-center text-[13px] text-fg-3">No matching category</div>
             ) : (
-              <>
-                {groupedStructure.groups.map(({ parent, subcategories }) => (
-                  <div key={parent.id}>
-                    <button type="button" onClick={() => pick(parent.id)} className={itemClass(value === parent.id)}>
-                      <span className="flex min-w-0 items-center gap-2">
-                        <CategoryAvatar iconKey={parent.iconKey} colour={parent.colour} size={24} />
-                        <span className="truncate">{parent.name}</span>
-                        {kindFilter === "all" && selectedKindTab === "all" && (
-                          <span className="shrink-0 text-xs text-fg-3">{parent.kind === "income" ? "Income" : "Expense"}</span>
-                        )}
-                      </span>
-                      {value === parent.id && <Check className="size-4 shrink-0" />}
-                    </button>
-
-                    {subcategories.length > 0 && (
-                      <div className="ml-[19px] space-y-0.5 border-l border-line pl-2">
-                        {subcategories.map((sub) => (
-                          <button key={sub.id} type="button" onClick={() => pick(sub.id)} className={itemClass(value === sub.id)}>
-                            <span className="flex min-w-0 items-center gap-2">
-                              <CategoryAvatar iconKey={sub.iconKey} colour={sub.colour} size={20} />
-                              <span className="truncate">{sub.name}</span>
-                            </span>
-                            {value === sub.id && <Check className="size-4 shrink-0" />}
-                          </button>
-                        ))}
-                      </div>
+              options.map((opt, index) => {
+                const selected = (value ?? "") === opt.id;
+                const active = index === activeIndex;
+                return (
+                  <div
+                    key={opt.id || "__clear"}
+                    id={`${listId}-${index}`}
+                    data-index={index}
+                    role="option"
+                    aria-selected={selected}
+                    onMouseDown={(e) => e.preventDefault()}
+                    onMouseMove={() => activeIndex !== index && setActiveIndex(index)}
+                    onClick={() => pick(opt.id)}
+                    className={cn(
+                      "relative flex cursor-pointer items-center gap-2.5 rounded-lg pr-2 text-sm transition-colors",
+                      opt.depth === 1 ? "ml-[22px] py-1 pl-3" : "py-1.5 pl-1.5",
+                      opt.depth === 0 && index > 0 && !options[index - 1]?.clear && "mt-1",
+                      selected ? "bg-primary-subtle text-primary-subtle-fg" : active ? "bg-surface-2 text-fg" : "text-fg"
                     )}
+                  >
+                    {opt.depth === 1 && (
+                      <span aria-hidden className="absolute -left-px bottom-0 top-0 w-px bg-line" />
+                    )}
+                    {opt.clear ? (
+                      <span className="grid size-7 shrink-0 place-items-center rounded-[9px] bg-surface-2 text-fg-3">
+                        <X className="size-3.5" />
+                      </span>
+                    ) : (
+                      <CategoryAvatar
+                        iconKey={opt.cat?.iconKey}
+                        colour={opt.cat?.colour}
+                        size={opt.depth === 1 ? 22 : 28}
+                        variant={opt.depth === 1 ? "soft" : "tile"}
+                      />
+                    )}
+                    <span className="min-w-0 flex-1">
+                      <span className={cn("block truncate", opt.depth === 0 && !opt.clear && "font-medium", opt.dim && "text-fg-2")}>
+                        <Highlight text={opt.name} query={searchQuery} />
+                      </span>
+                      {searchQuery.trim() && !opt.dim && opt.cat?.description && (
+                        <span className="block truncate text-[11px] leading-4 text-fg-3">
+                          <Highlight text={opt.cat.description} query={searchQuery} />
+                        </span>
+                      )}
+                    </span>
+                    {opt.depth === 0 && opt.cat && kindFilter === "all" && selectedKindTab === "all" && (
+                      <span className="shrink-0 text-[11px] text-fg-3">{opt.cat.kind === "income" ? "Income" : "Expense"}</span>
+                    )}
+                    {selected && <Check className="size-4 shrink-0" />}
                   </div>
-                ))}
-
-                {groupedStructure.orphans.length > 0 && (
-                  <div className="space-y-0.5 border-t border-line pt-1.5">
-                    {groupedStructure.orphans.map((sub) => {
-                      const parentCat = categories.find((p) => p.id === sub.parentId);
-                      return (
-                        <button key={sub.id} type="button" onClick={() => pick(sub.id)} className={itemClass(value === sub.id)}>
-                          <span className="flex min-w-0 items-center gap-2">
-                            <CategoryAvatar iconKey={sub.iconKey} colour={sub.colour} size={20} />
-                            <span className="truncate">{sub.name}</span>
-                            {parentCat && <span className="shrink-0 text-xs text-fg-3">in {parentCat.name}</span>}
-                          </span>
-                          {value === sub.id && <Check className="size-4 shrink-0" />}
-                        </button>
-                      );
-                    })}
-                  </div>
-                )}
-              </>
+                );
+              })
             )}
           </div>
         </div>

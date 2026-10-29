@@ -5,7 +5,8 @@ import { betterAuth } from "better-auth";
 import { drizzleAdapter } from "better-auth/adapters/drizzle";
 import { db } from "@ledger/db";
 import * as schema from "@ledger/db/schema";
-import { isNull } from "drizzle-orm";
+import { and, eq, isNull } from "drizzle-orm";
+import { randomUUID } from "crypto";
 import { emailVerificationRequired, sendEmail } from "./email/email.js";
 import { verificationEmail } from "./email/templates.js";
 
@@ -154,92 +155,46 @@ export const auth = betterAuth({
       create: {
         after: async (user) => {
           try {
-            // Copy system default categories to new user
-            const systemCats = await db
+            // Give the new user their own copy of every active system default category (falls back to
+            // the static table if the system defaults haven't been seeded). Two inserts: parents, then subs.
+            type Def = {
+              id: string;
+              parentId: string | null;
+              kind: "expense" | "income";
+              name: string;
+              iconKey: string;
+              colour: string;
+              description: string | null;
+              sortOrder: number;
+            };
+            let defs: Def[] = await db
               .select()
               .from(schema.categories)
-              .where(isNull(schema.categories.userId));
-
-            const parentMap = new Map<string, string>(); // oldParentId -> newParentId
-
-            if (systemCats.length > 0) {
-              // 1. Insert top-level categories first
-              const topLevels = systemCats.filter((c: any) => !c.parentId);
-              for (const top of topLevels) {
-                const [inserted] = await db
-                  .insert(schema.categories)
-                  .values({
-                    userId: user.id,
-                    parentId: null,
-                    kind: top.kind,
-                    name: top.name,
-                    iconKey: top.iconKey,
-                    colour: top.colour,
-                    sortOrder: top.sortOrder,
-                  })
-                  .returning({ id: schema.categories.id });
-
-                if (inserted) {
-                  parentMap.set(top.id, inserted.id);
-                }
-              }
-
-              // 2. Insert subcategories
-              const subCategories = systemCats.filter((c: any) => c.parentId);
-              for (const sub of subCategories) {
-                const newParentId = parentMap.get(sub.parentId!);
-                if (newParentId) {
-                  await db.insert(schema.categories).values({
-                    userId: user.id,
-                    parentId: newParentId,
-                    kind: sub.kind,
-                    name: sub.name,
-                    iconKey: sub.iconKey,
-                    colour: sub.colour,
-                    sortOrder: sub.sortOrder,
-                  });
-                }
-              }
-            } else {
-              // Fallback to static seed table from @ledger/core if DB system categories table is empty
+              .where(and(isNull(schema.categories.userId), eq(schema.categories.isArchived, false)));
+            if (defs.length === 0) {
               const { STATIC_DEFAULT_CATEGORIES } = await import("@ledger/core");
-
-              const topLevels = STATIC_DEFAULT_CATEGORIES.filter((c) => !c.parentId);
-              for (const top of topLevels) {
-                const [inserted] = await db
-                  .insert(schema.categories)
-                  .values({
-                    userId: user.id,
-                    parentId: null,
-                    kind: top.kind,
-                    name: top.name,
-                    iconKey: top.iconKey,
-                    colour: top.colour,
-                    sortOrder: 0,
-                  })
-                  .returning({ id: schema.categories.id });
-
-                if (inserted) {
-                  parentMap.set(top.id, inserted.id);
-                }
-              }
-
-              const subCategories = STATIC_DEFAULT_CATEGORIES.filter((c) => c.parentId);
-              for (const sub of subCategories) {
-                const newParentId = parentMap.get(sub.parentId!);
-                if (newParentId) {
-                  await db.insert(schema.categories).values({
-                    userId: user.id,
-                    parentId: newParentId,
-                    kind: sub.kind,
-                    name: sub.name,
-                    iconKey: sub.iconKey,
-                    colour: sub.colour,
-                    sortOrder: 0,
-                  });
-                }
-              }
+              defs = STATIC_DEFAULT_CATEGORIES;
             }
+
+            const newIds = new Map<string, string>(defs.map((c) => [c.id, randomUUID()]));
+            const toRow = (c: Def, parentId: string | null) => ({
+              id: newIds.get(c.id)!,
+              userId: user.id,
+              parentId,
+              kind: c.kind,
+              name: c.name,
+              iconKey: c.iconKey,
+              colour: c.colour,
+              description: c.description,
+              sortOrder: c.sortOrder,
+            });
+            const parents = defs.filter((c) => !c.parentId).map((c) => toRow(c, null));
+            // Subcategories whose parent is archived/missing are skipped, as before.
+            const subs = defs
+              .filter((c) => c.parentId && newIds.has(c.parentId) && !defs.find((p) => p.id === c.parentId)?.parentId)
+              .map((c) => toRow(c, newIds.get(c.parentId!)!));
+            if (parents.length > 0) await db.insert(schema.categories).values(parents);
+            if (subs.length > 0) await db.insert(schema.categories).values(subs);
           } catch (err) {
             console.error("Failed to seed user default categories:", err);
           }

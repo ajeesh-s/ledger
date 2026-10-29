@@ -1,4 +1,5 @@
 import { describe, it, expect } from "vitest";
+import { STATIC_DEFAULT_CATEGORIES } from "@ledger/core";
 import {
   buildCategoryMemory,
   buildRows,
@@ -13,6 +14,8 @@ import {
   recheckExistingDuplicate,
   rowMinor,
   suggestCategory,
+  suggestCategoryByKeywords,
+  CATEGORY_KEYWORD_RULES,
   validateRow,
   type Grid,
 } from "./statement";
@@ -179,6 +182,93 @@ describe("validation, duplicates and categories", () => {
     expect(suggestCategory(memory, "ICA MAXI 9876 STOCKHOLM", -12)).toBe("groceries");
     expect(suggestCategory(memory, "ICA MAXI 9876 STOCKHOLM", 12)).toBeNull(); // refund ≠ spending
     expect(suggestCategory(memory, "Salary ACME", 2000)).toBe("salary");
+  });
+});
+
+describe("keyword categorisation", () => {
+  // The user's categories as the API returns them: here, a copy of every default, ids = names.
+  const cats = STATIC_DEFAULT_CATEGORIES.map((c) => ({ id: c.name, name: c.name, kind: c.kind }));
+  const guess = (description: string, amount: number) => suggestCategoryByKeywords(description, amount, cats);
+
+  it("only uses category names that exist in the default taxonomy", () => {
+    const names = new Set(STATIC_DEFAULT_CATEGORIES.map((c) => `${c.kind}:${c.name}`));
+    for (const [kind, name] of CATEGORY_KEYWORD_RULES) expect(names.has(`${kind}:${name}`), name).toBe(true);
+  });
+
+  it.each([
+    ["ICA SUPERMARKET 1234 STOCKHOLM", "Supermarket"],
+    ["TESCO STORES 3021", "Supermarket"],
+    ["DMART HYDERABAD", "Supermarket"],
+    ["SYSTEMBOLAGET 0123", "Alcohol & Tobacco"],
+    ["BLINKIT ORDER 99", "Grocery Delivery"],
+    ["UBER *EATS PENDING", "Food Delivery"],
+    ["SWIGGY BANGALORE", "Food Delivery"],
+    ["UBER *TRIP HELP.UBER.COM", "Taxi & Rideshare"],
+    ["ESPRESSO HOUSE ODENPLAN", "Coffee & Snacks"],
+    ["McDonalds 4412", "Fast Food"],
+    ["Restaurang Pelikan", "Restaurants & Takeaway"],
+    ["SL Reskassa", "Public Transport"],
+    ["TFL TRAVEL CH", "Public Transport"],
+    ["IRCTC E-TICKET", "Train & Coach"],
+    ["CIRCLE K 2231", "Fuel & EV Charging"],
+    ["EASYPARK AB", "Parking & Tolls"],
+    ["NETFLIX.COM", "TV & Video Streaming"],
+    ["Spotify P1234", "Music & Audio"],
+    ["APPLE.COM/BILL ICLOUD", "Cloud Storage"],
+    ["VATTENFALL AB", "Electricity & Heating"],
+    ["Telia Sverige", "Mobile & Phone"],
+    ["Jio Fiber bill", "Internet & Broadband"],
+    ["Council Tax DD", "Council & Property Tax"],
+    ["Hyra oktober", "Rent & Mortgage"],
+    ["APOTEK HJARTAT", "Pharmacy & Prescriptions"],
+    ["Folktandvården", "Dentist"],
+    ["SATS ELIXIA", "Gym & Fitness"],
+    ["H&M 123", "Clothing & Shoes"],
+    ["AMZN Mktp UK", "Online Shopping"],
+    ["IKEA KUNGENS KURVA", "Furniture & Decor"],
+    ["ELGIGANTEN", "Computers & Accessories"],
+    ["Klarna", "EMI & Buy Now Pay Later"],
+    ["CSN", "Student Loan"],
+    ["Avanza fondsparande", "Investments"],
+    ["ATM WITHDRAWAL", "Cash & ATM"],
+    ["RYANAIR 99", "Flights"],
+    ["Airbnb * HMABC", "Accommodation"],
+  ])("money out: %s → %s", (description, expected) => {
+    expect(guess(description, -100)).toBe(expected);
+  });
+
+  it.each([
+    ["LÖN ACME AB", "Salary & Wages"],
+    ["NEFT SALARY CREDIT", "Salary & Wages"],
+    ["Försäkringskassan barnbidrag", "Child Benefit"],
+    ["Skatteverket skatteåterbäring", "Tax Refund"],
+    ["Utdelning VOLV B", "Dividends"],
+    ["Ränta", "Interest"],
+    ["Refund AMAZON", "Purchase Refunds"],
+    ["VINTED PAYOUT", "Sold Items"],
+  ])("money in: %s → %s", (description, expected) => {
+    expect(guess(description, 100)).toBe(expected);
+  });
+
+  it("respects direction, unknown merchants and the user's own categories", () => {
+    expect(guess("ICA MAXI", 50)).toBeNull(); // a refund from a shop isn't spending
+    expect(guess("Some unknown shop", -10)).toBeNull();
+    expect(guess("Netflix", 0)).toBeNull();
+    // Renamed or hidden categories are skipped.
+    expect(suggestCategoryByKeywords("NETFLIX.COM", -10, [{ id: "x", name: "Telly", kind: "expense" }])).toBeNull();
+    expect(
+      suggestCategoryByKeywords("NETFLIX.COM", -10, [{ id: "x", name: "TV & Video Streaming", kind: "expense", isArchived: true }])
+    ).toBeNull();
+    // Matches whole words only.
+    expect(guess("BARBERSHOP", -10)).toBe("Hair & Barber");
+    expect(guess("ELLOS", -10)).toBeNull();
+  });
+
+  it("prefers the user's history over keywords", () => {
+    const memory = buildCategoryMemory([{ note: "NETFLIX.COM", categoryId: "mine", amountMinor: "-1000" }]);
+    expect(suggestCategory(memory, "NETFLIX.COM", -10, cats)).toBe("mine");
+    expect(suggestCategory(new Map(), "NETFLIX.COM", -10, cats)).toBe("TV & Video Streaming");
+    expect(suggestCategory(new Map(), "NETFLIX.COM", -10)).toBeNull();
   });
 });
 

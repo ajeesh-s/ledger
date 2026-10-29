@@ -410,6 +410,7 @@ export default function TransactionsPage() {
           catId,
           name: cat?.name ?? "Uncategorised",
           colour: cat?.colour ?? "var(--chart-8)",
+          iconKey: cat?.iconKey ?? "IconCircleQuestionMark",
           amountFormatted: money(totalMinor),
           amountNum: amtNum,
           pct: expNum > 0 ? (amtNum / expNum) * 100 : 0,
@@ -1061,12 +1062,12 @@ export default function TransactionsPage() {
                   type="button"
                   disabled={item.catId === "__none"}
                   onClick={() => setFilterCategory(item.catId)}
-                  className="inline-flex items-center gap-1.5 text-xs text-fg-2 transition-colors enabled:hover:text-fg"
+                  className="inline-flex min-w-0 max-w-full items-center gap-1.5 text-xs text-fg-2 transition-colors enabled:hover:text-fg"
                   title={item.catId === "__none" ? undefined : `Show only ${item.name}`}
                 >
-                  <span className="size-2 rounded-full" style={{ backgroundColor: item.colour }} />
-                  {item.name}
-                  <span className="num text-fg-3">{Math.round(item.pct)}%</span>
+                  <CategoryAvatar iconKey={item.iconKey} colour={item.colour} size={20} variant="soft" shape="circle" />
+                  <span className="max-w-[11rem] truncate">{item.name}</span>
+                  <span className="num shrink-0 text-fg-3">{Math.round(item.pct)}%</span>
                 </button>
               ))}
             </div>

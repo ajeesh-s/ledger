@@ -193,9 +193,23 @@ export function minorField(label: string, sign: Sign) {
 }
 
 /** Category icon key, e.g. "IconTag". */
+/** "Icon<Name>" from the icon library (lucide; older rows may hold legacy keys the UI aliases). */
+export const ICON_KEY_RE = /^Icon[A-Za-z0-9]{1,48}$/;
+/**
+ * "emoji:" + exactly one emoji: a flag (two regional indicators) or a pictograph with an optional
+ * variation selector / skin tone / tag sequence, joined (ZWJ) to at most four more pictographs.
+ */
+export const EMOJI_KEY_RE =
+  /^emoji:(?:\p{Regional_Indicator}{2}|\p{Extended_Pictographic}(?:\uFE0F|\p{Emoji_Modifier})?[\u{E0020}-\u{E007F}]*(?:\u200D\p{Extended_Pictographic}(?:\uFE0F|\p{Emoji_Modifier})?){0,4})$/u;
+export const MAX_ICON_KEY_LENGTH = 32;
+
+const ICON_MESSAGE = "Pick an icon or emoji from the list.";
 export const iconKeyField = z
-  .string({ invalid_type_error: "Pick an icon." })
-  .regex(/^Icon[A-Za-z0-9]{1,48}$/, "Pick an icon from the list.");
+  .string({ invalid_type_error: ICON_MESSAGE })
+  .refine(
+    (v) => ICON_KEY_RE.test(v) || (v.length <= MAX_ICON_KEY_LENGTH && EMOJI_KEY_RE.test(v)),
+    ICON_MESSAGE
+  );
 
 /** Hex colour, #RGB or #RRGGBB. */
 export const colourField = z

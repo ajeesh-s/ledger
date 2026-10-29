@@ -25,6 +25,7 @@ import {
   type LucideIcon,
 } from "lucide-react";
 import { useCurrency } from "@/lib/currency-context";
+import { CategoryAvatar } from "@/components/CategoryAvatar";
 
 type Tone = "info" | "warning" | "negative" | "positive";
 
@@ -103,17 +104,21 @@ export default function InsightsPage() {
   const [loading, setLoading] = useState(true);
   const [insights, setInsights] = useState<any[]>([]);
   const [trends, setTrends] = useState<any | null>(null);
+  // Only for icons in the breakdown legend.
+  const [categoryIcons, setCategoryIcons] = useState<Map<string, string | null>>(new Map());
 
   const loadInsights = useCallback(async () => {
     setLoading(true);
     try {
 
-      const [res, trendsRes] = await Promise.all([
+      const [res, trendsRes, catRes] = await Promise.all([
         fetchApi<{ data: any[] }>("/v1/insights"),
         fetchApi<{ data: any }>("/v1/insights/trends").catch(() => ({ data: null })),
+        fetchApi<{ data: { id: string; iconKey?: string | null }[] }>("/v1/categories").catch(() => ({ data: [] })),
       ]);
       setInsights(res.data ?? []);
       setTrends(trendsRes.data);
+      setCategoryIcons(new Map((catRes.data ?? []).map((c) => [String(c.id), c.iconKey ?? null])));
     } catch (err) {
       console.error("Failed to load insights:", err);
     } finally {
@@ -149,7 +154,8 @@ export default function InsightsPage() {
     }
     return {
       total,
-      items: top.map((c, i) => ({ ...c, colour: `var(--chart-${(i % 8) + 1})`, share: total > 0 ? c.value / total : 0 })),
+      // Bars use the chart palette (distinct per rank); the avatar keeps the category's own colour.
+      items: top.map((c, i) => ({ ...c, categoryColour: c.colour, colour: `var(--chart-${(i % 8) + 1})`, share: total > 0 ? c.value / total : 0 })),
     };
   }, [trends]);
 
@@ -308,8 +314,19 @@ export default function InsightsPage() {
               {breakdown.items.map((c) => (
                 <li key={c.categoryId} className="space-y-1.5">
                   <div className="flex items-center justify-between gap-3 text-sm">
-                    <span className="flex min-w-0 items-center gap-2 text-fg">
-                      <span className="size-2.5 shrink-0 rounded-full" style={{ backgroundColor: c.colour }} />
+                    <span className="flex min-w-0 items-center gap-2.5 text-fg">
+                      <CategoryAvatar
+                        iconKey={
+                          c.categoryId === "other"
+                            ? "IconShapes"
+                            : c.categoryId === "uncategorized"
+                              ? "IconCircleQuestionMark"
+                              : categoryIcons.get(String(c.categoryId))
+                        }
+                        colour={c.categoryColour ?? c.colour}
+                        size={28}
+                        variant="soft"
+                      />
                       <span className="truncate">{c.name}</span>
                     </span>
                     <span className="shrink-0 text-fg">

@@ -281,12 +281,15 @@ export const categories = pgTable(
     }),
     kind: categoryKindEnum("kind").notNull(),
     name: text("name").notNull(),
-    // Key from @tabler/icons-react, e.g. "IconShoppingCart"
+    // "Icon<LucideName>" (e.g. "IconShoppingCart"; older rows may hold legacy Tabler-style keys the UI
+    // aliases) or "emoji:<emoji>" for a user-picked emoji.
     iconKey: text("icon_key").notNull().default("IconTag"),
     // Hex colour string, e.g. "#1D5E4A". User can customise.
     colour: text("colour").notNull().default("#1D5E4A"),
     // Optional uploaded image. Stored as S3 key; served via presigned URL.
     imageKey: text("image_key"),
+    // Short explanation shown under the name. Added by the startup DDL in seed.ts.
+    description: text("description"),
     sortOrder: integer("sort_order").notNull().default(0),
     isArchived: boolean("is_archived").notNull().default(false),
     createdAt: timestamp("created_at", { withTimezone: true })

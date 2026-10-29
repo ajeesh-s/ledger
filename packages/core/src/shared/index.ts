@@ -13,5 +13,6 @@ export {
 } from "./currency";
 export {
   STATIC_DEFAULT_CATEGORIES,
+  LEGACY_V1_DEFAULT_CATEGORIES,
   type StaticCategory,
 } from "./categories";

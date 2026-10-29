@@ -241,11 +241,11 @@ export function InstallAppSettingsCard({ id, className }: { id?: string; classNa
   return (
     <Card id={id} className={className}>
       <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
-        <div>
+        <div className="min-w-0">
           <CardTitle>Install the app</CardTitle>
           <CardDescription>Put Calm Coins on your home screen and open it in one tap — no app store needed.</CardDescription>
         </div>
-        <div className="shrink-0">{body}</div>
+        <div className="min-w-0 sm:max-w-xs sm:shrink-0">{body}</div>
       </div>
     </Card>
   );
