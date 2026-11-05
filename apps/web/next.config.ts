@@ -26,7 +26,18 @@ const nextConfig: NextConfig = {
       process.env.API_INTERNAL_URL ||
       (process.env.NODE_ENV === "production" ? "http://api:4000" : "http://localhost:4000");
 
+    // Umami analytics through our own domain (/stats/*): works when Umami itself is only served over
+    // http (an https page can't load an http script) and isn't hidden by most ad blockers.
+    const umami = process.env.UMAMI_UPSTREAM?.trim().replace(/\/+$/, "");
+    const analytics = umami
+      ? [
+          { source: "/stats/script.js", destination: `${umami}/script.js` },
+          { source: "/stats/api/send", destination: `${umami}/api/send` },
+        ]
+      : [];
+
     return [
+      ...analytics,
       {
         source: "/api/auth/:path*",
         destination: `${targetApi}/api/auth/:path*`,

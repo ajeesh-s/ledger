@@ -10,6 +10,7 @@ export default function robots(): MetadataRoute.Robots {
       disallow: [
         "/api/",
         "/v1/",
+        "/stats/",
         "/dashboard",
         "/transactions",
         "/budget",

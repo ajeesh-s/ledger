@@ -56,9 +56,11 @@ services:
         NEXT_PUBLIC_PAYPAL_ME_LINK: ${NEXT_PUBLIC_PAYPAL_ME_LINK:-}
         NEXT_PUBLIC_APP_URL: ${NEXT_PUBLIC_APP_URL:-https://www.calmcoins.com}
         NEXT_PUBLIC_CONTACT_EMAIL: ${NEXT_PUBLIC_CONTACT_EMAIL:-}
-        NEXT_PUBLIC_UMAMI_SRC: ${NEXT_PUBLIC_UMAMI_SRC:-}
-        NEXT_PUBLIC_UMAMI_WEBSITE_ID: ${NEXT_PUBLIC_UMAMI_WEBSITE_ID:-}
-        NEXT_PUBLIC_UMAMI_DOMAINS: ${NEXT_PUBLIC_UMAMI_DOMAINS:-}
+        # Umami (self-hosted in Coolify), served through /stats on our own domain.
+        UMAMI_UPSTREAM: ${UMAMI_UPSTREAM:-http://umami-zmkptud6xsadk7plid8nqhtc.193.203.162.178.sslip.io}
+        NEXT_PUBLIC_UMAMI_SRC: ${NEXT_PUBLIC_UMAMI_SRC:-/stats/script.js}
+        NEXT_PUBLIC_UMAMI_WEBSITE_ID: ${NEXT_PUBLIC_UMAMI_WEBSITE_ID:-bc818cd5-33d9-4e9c-93dc-a64b6a54e962}
+        NEXT_PUBLIC_UMAMI_DOMAINS: ${NEXT_PUBLIC_UMAMI_DOMAINS:-www.calmcoins.com,calmcoins.com}
         NEXT_PUBLIC_GOOGLE_SITE_VERIFICATION: ${NEXT_PUBLIC_GOOGLE_SITE_VERIFICATION:-}
     restart: always
     ports:
