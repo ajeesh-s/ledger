@@ -1,5 +1,5 @@
 // apps/api/src/routes/v1/demo.ts
-// "Try the demo — no sign-up": creates a throwaway user with ~45 days of realistic sample data,
+// "Try the demo — no sign-up": creates a throwaway user with ~3 pay cycles of realistic sample data,
 // signs it in (real Better Auth session cookie) and deletes it again after 24 hours.
 
 import type { FastifyInstance } from "fastify";
@@ -60,7 +60,9 @@ const DemoSchema = z.object({
     .default("USD"),
 });
 
-const DEMO_DAYS = 45;
+// Long enough that the current pay cycle always has two full earlier cycles to compare against
+// (money leaks: "Food Delivery is up 80% this pay cycle").
+const DEMO_DAYS = 95;
 const PAYDAY = 25;
 
 // ─── Sample data ──────────────────────────────────────────────────────────────
@@ -126,6 +128,10 @@ export async function seedDemoData(userId: string, currency: DemoCurrency) {
     groceries: find("expense", "Supermarket", "Groceries"),
     dining: find("expense", "Restaurants & Takeaway", "Food & Drinks Out", "Restaurants"),
     coffee: find("expense", "Coffee & Snacks", "Food & Drinks Out", "Coffee"),
+    delivery: find("expense", "Food Delivery", "Food & Drinks Out", "Delivery"),
+    bankFees: find("expense", "Bank Fees", "Financial & Fees", "Bank"),
+    interest: find("expense", "Interest Charges", "Financial & Fees", "Interest"),
+    lateFees: find("expense", "Late Fees & Penalties", "Financial & Fees", "Late"),
     streaming: find("expense", "TV & Video Streaming", "Subscriptions & Digital", "Streaming"),
     music: find("expense", "Music & Audio", "Subscriptions & Digital", "Streaming"),
     cloud: find("expense", "Cloud Storage", "Subscriptions & Digital"),
@@ -158,7 +164,8 @@ export async function seedDemoData(userId: string, currency: DemoCurrency) {
 
   const groceryNotes = ["Weekly shop", "Supermarket", "Top-up shop", "Farmers market", "Bulk buy"];
   const diningNotes = ["Lunch with colleagues", "Pizza night", "Takeaway", "Dinner out", "Brunch"];
-  const coffeeNotes = ["Coffee and cake", "Flat white", "Coffee with a friend", "Bakery snack"];
+  const coffeeNotes = ["Coffee and cake", "Flat white", "Coffee with a friend", "Bakery snack", "Iced latte", "Snack on the go"];
+  const deliveryNotes = ["Thai takeaway delivery", "Burrito delivery", "Sushi delivery", "Pizza delivery", "Curry night delivery"];
   const fuelNotes = ["Fuel", "Petrol station", "EV charging"];
 
   for (let i = 0; i < DEMO_DAYS; i++) {
@@ -168,6 +175,7 @@ export async function seedDemoData(userId: string, currency: DemoCurrency) {
 
     if (dom === PAYDAY) add(day, everyday.id, C.salary, m(4200), "Salary", 1);
     if (dom === 1) add(day, everyday.id, C.rent, m(1450), "Rent");
+    if (dom === 2) add(day, everyday.id, C.bankFees, m(4.95), "Monthly account fee");
     if (dom === 3) add(day, everyday.id, C.electricity, m(rand(78, 118)), "Electricity bill");
     if (dom === 5) add(day, everyday.id, C.gym, m(40), "Gym membership");
     if (dom === 8) add(day, card.id, C.streaming, m(15.49), "Netflix");
@@ -178,6 +186,8 @@ export async function seedDemoData(userId: string, currency: DemoCurrency) {
       add(day, everyday.id, C.carLoan, m(245), "Car loan payment");
     }
     if (dom === 18) add(day, card.id, C.music, m(11.99), "Spotify");
+    if (dom === 20) add(day, card.id, C.interest, m(rand(38, 46)), "Credit card interest");
+    if (i === DEMO_DAYS - 34) add(day, card.id, C.lateFees, m(12), "Late payment fee");
     if (i === 20) add(day, everyday.id, C.freelance, m(380), "Logo design project", 1);
     if (i === 9 || i === 33) add(day, everyday.id, C.pharmacy, m(rand(9, 26)), "Pharmacy");
 
@@ -187,8 +197,13 @@ export async function seedDemoData(userId: string, currency: DemoCurrency) {
     if (dow === 5 || dow === 6 || (dow === 3 && i % 2 === 0)) {
       add(day, Math.random() < 0.6 ? card.id : everyday.id, C.dining, m(rand(14, 62)), pickOne(diningNotes));
     }
-    // A coffee most Mondays and Thursdays.
-    if ((dow === 1 || dow === 4) && i % 3 !== 0) add(day, card.id, C.coffee, m(rand(3.5, 7.5)), pickOne(coffeeNotes));
+    // A coffee or snack most weekdays — small buys that add up.
+    if (dow >= 1 && dow <= 5 && i % 4 !== 0) add(day, card.id, C.coffee, m(rand(3.2, 6.8)), pickOne(coffeeNotes));
+    // Food delivery: Sunday nights, creeping up to Wednesdays too this pay cycle.
+    const thisCycle = iso(day) >= periodStart;
+    if (dow === 0 || (thisCycle && dow === 3)) {
+      add(day, card.id, C.delivery, m(thisCycle ? rand(24, 34) : rand(18, 26)), pickOne(deliveryNotes));
+    }
     // Commute on weekdays, fuel once a week.
     if (dow >= 1 && dow <= 5 && i % 2 === 0) add(day, everyday.id, C.transit, m(rand(2.5, 6.5)), "Train ticket");
     if (dow === 2) add(day, card.id, C.fuel, m(rand(42, 68)), pickOne(fuelNotes));
@@ -265,7 +280,7 @@ export async function seedDemoData(userId: string, currency: DemoCurrency) {
       { userId, name: "Car loan", balanceMinor: m(8900), currency, apr: "6.40", minPaymentMinor: m(245), openedOn: iso(addDays(today, -420)) },
     ])
     .returning({ id: debts.id, minPaymentMinor: debts.minPaymentMinor });
-  const paidOn = txs.find((t) => t.note === "Car loan payment")?.occurredOn;
+  const paidOn = txs.filter((t) => t.note === "Car loan payment").at(-1)?.occurredOn;
   if (paidOn) {
     await db.insert(debtPayments).values(debtRows.map((d: { id: string; minPaymentMinor: bigint }) => ({ debtId: d.id, userId, amountMinor: d.minPaymentMinor, paidOn })));
   }

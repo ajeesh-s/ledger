@@ -26,6 +26,7 @@ import {
 } from "lucide-react";
 import { useCurrency } from "@/lib/currency-context";
 import { CategoryAvatar } from "@/components/CategoryAvatar";
+import { MoneyLeaksSection, type MoneyLeaksData } from "./_components/money-leaks";
 
 type Tone = "info" | "warning" | "negative" | "positive";
 
@@ -103,6 +104,7 @@ export default function InsightsPage() {
   const { currency: userCurrency } = useCurrency();
   const [loading, setLoading] = useState(true);
   const [insights, setInsights] = useState<any[]>([]);
+  const [moneyLeaks, setMoneyLeaks] = useState<MoneyLeaksData | null>(null);
   const [trends, setTrends] = useState<any | null>(null);
   // Only for icons in the breakdown legend.
   const [categoryIcons, setCategoryIcons] = useState<Map<string, string | null>>(new Map());
@@ -112,11 +114,12 @@ export default function InsightsPage() {
     try {
 
       const [res, trendsRes, catRes] = await Promise.all([
-        fetchApi<{ data: any[] }>("/v1/insights"),
+        fetchApi<{ data: any[]; moneyLeaks?: MoneyLeaksData | null }>("/v1/insights"),
         fetchApi<{ data: any }>("/v1/insights/trends").catch(() => ({ data: null })),
         fetchApi<{ data: { id: string; iconKey?: string | null }[] }>("/v1/categories").catch(() => ({ data: [] })),
       ]);
       setInsights(res.data ?? []);
+      setMoneyLeaks(res.moneyLeaks ?? null);
       setTrends(trendsRes.data);
       setCategoryIcons(new Map((catRes.data ?? []).map((c) => [String(c.id), c.iconKey ?? null])));
     } catch (err) {
@@ -195,6 +198,9 @@ export default function InsightsPage() {
           </Button>
         }
       />
+
+      {/* ── Money leaks ─────────────────────────────────────────────── */}
+      <MoneyLeaksSection data={moneyLeaks} loading={loading} />
 
       {/* ── Insight cards ───────────────────────────────────────────── */}
       <section data-tour="insights" className="space-y-3">

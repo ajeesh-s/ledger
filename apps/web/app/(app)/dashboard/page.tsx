@@ -30,6 +30,7 @@ import { Field, Input } from "@/components/ui/input";
 import { checkDateRange, focusFirstError } from "@/lib/validation";
 import { AnimatedValue, EmptyState, PageHeader, SegmentedControl, Skeleton, StatCard } from "@/components/ui/kit";
 import { motion } from "framer-motion";
+import { MoneyLeaksCard } from "../insights/_components/money-leaks";
 
 type TimeframeOption = "today" | "this_week" | "this_month" | "payday_cycle" | "custom";
 
@@ -322,6 +323,9 @@ export default function DashboardPage() {
           hint={`Over ${data?.windowDays ?? 30} day${data?.windowDays === 1 ? "" : "s"}`}
         />
       </div>
+
+      {/* ── Money leaks (always this pay cycle) ─────────────────────── */}
+      <MoneyLeaksCard data={data?.moneyLeaks} loading={loading} />
 
       <div data-tour="spending" className="grid grid-cols-1 gap-4 lg:grid-cols-12 lg:gap-6">
         {/* ── Spending by category ────────────────────────────────── */}

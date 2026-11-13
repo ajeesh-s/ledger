@@ -16,6 +16,7 @@ import {
   desc,
 } from "@ledger/db";
 import { requireAuth, type AuthenticatedRequest } from "../../middleware/auth.js";
+import { loadMoneyLeaks } from "./insights.js";
 import {
   generatePeriod,
   computeSafeToSpend,
@@ -193,6 +194,9 @@ export async function dashboardRoutes(app: FastifyInstance) {
     };
     const recurringMonthlyMinor = activeSubs.reduce((sum: bigint, s: any) => sum + monthlyEquivalent(s), 0n);
 
+    // "Where your money leaks" always looks at the current pay cycle, whatever window is selected.
+    const moneyLeaks = userRecord ? await loadMoneyLeaks(userRecord, now) : null;
+
     return {
       data: {
         currency,
@@ -218,9 +222,11 @@ export async function dashboardRoutes(app: FastifyInstance) {
           amountMinor: s.amountMinor,
           frequency: s.frequency,
           billingDay: s.billingDay,
+          categoryId: s.categoryId ?? null,
           nextBillingDate: s.nextBillingDate,
           monthlyMinor: monthlyEquivalent(s).toString(),
         })),
+        moneyLeaks,
       },
     };
   });

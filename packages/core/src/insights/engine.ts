@@ -12,7 +12,8 @@ export type Insight = {
 
 export type InsightRule<TInput> = {
   readonly key: string;
-  readonly evaluate: (input: TInput) => Insight | null;
+  /** One insight, several (e.g. one per category), or null when the rule doesn't apply. */
+  readonly evaluate: (input: TInput) => Insight | readonly Insight[] | null;
 };
 
 /**
@@ -24,10 +25,14 @@ export function runInsightRules<TInput>(
 ): Insight[] {
   const results: Insight[] = [];
   for (const rule of rules) {
-    const insight = rule.evaluate(input);
-    if (insight !== null) {
-      results.push(insight);
-    }
+    const out = rule.evaluate(input);
+    if (out === null) continue;
+    if (isInsightList(out)) results.push(...out);
+    else results.push(out);
   }
   return results;
+}
+
+function isInsightList(v: Insight | readonly Insight[]): v is readonly Insight[] {
+  return Array.isArray(v);
 }

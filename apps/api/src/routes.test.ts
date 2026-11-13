@@ -6,8 +6,8 @@ import { buildApp } from "./app.js";
 import { testOutbox } from "./email/email.js";
 import { toPublicLink } from "./auth.js";
 import { cleanupDemoUsers } from "./routes/v1/demo.js";
-import { db, users, categories, ledgerAccounts, transactions, sql, eq, upgradeCategoryTaxonomyV2 } from "@ledger/db";
-import { LEGACY_V1_DEFAULT_CATEGORIES } from "@ledger/core";
+import { db, users, categories, ledgerAccounts, transactions, userSubscriptions, sql, eq, upgradeCategoryTaxonomyV2 } from "@ledger/db";
+import { LEGACY_V1_DEFAULT_CATEGORIES, generatePeriod } from "@ledger/core";
 import type { FastifyInstance } from "fastify";
 
 describe("Fastify API Route Unit Tests (Super Admin)", () => {
@@ -931,6 +931,121 @@ describe("Fastify API Route Unit Tests (Super Admin)", () => {
       const visibleKeys = visible.map((c: any) => `${c.kind}:${c.name.toLowerCase()}`);
       expect(new Set(visibleKeys).size).toBe(visibleKeys.length);
       expect(visible.some((c: any) => c.name === "Dentist")).toBe(false);
+    });
+  });
+  describe("money leaks", () => {
+    const local = (d: Date) =>
+      `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+    const plusDays = (ymd: string, n: number) => {
+      const d = new Date(`${ymd}T00:00:00Z`);
+      d.setUTCDate(d.getUTCDate() + n);
+      return d.toISOString().slice(0, 10);
+    };
+
+    it("GET /v1/insights and /v1/dashboard return leak insights for a user's spending", async () => {
+      const now = new Date();
+      const today = local(now);
+      // Payday ~10 days ago, so the cycle is far enough along to compare.
+      const anchor = Math.min(28, new Date(now.getFullYear(), now.getMonth(), now.getDate() - 10).getDate());
+      const userId = `leaks-${Date.now()}`;
+      const email = `${userId}@calmcoins.test`;
+      await db.insert(users).values({
+        id: userId, email, name: "Leaky", emailVerified: true, baseCurrency: "USD", paydayAnchorDay: anchor, baselineIncomeMinor: 300000n,
+      });
+      const [acc] = await db.insert(ledgerAccounts).values({ userId, name: "Main", currency: "USD" }).returning();
+      // User-made categories (names only — matching is by name, including the parent's).
+      const [food] = await db.insert(categories).values({ userId, kind: "expense", name: "Eating out", iconKey: "IconUtensils", colour: "#F97316" }).returning();
+      const [delivery] = await db.insert(categories).values({ userId, kind: "expense", parentId: food.id, name: "Food Delivery", iconKey: "IconMotorbike", colour: "#F97316" }).returning();
+      const [coffee] = await db.insert(categories).values({ userId, kind: "expense", parentId: food.id, name: "Coffee & Snacks", iconKey: "IconCoffee", colour: "#F97316" }).returning();
+      const [fees] = await db.insert(categories).values({ userId, kind: "expense", name: "Bank Fees", iconKey: "IconLandmark", colour: "#78716C" }).returning();
+      const [streaming] = await db.insert(categories).values({ userId, kind: "expense", name: "Streaming", iconKey: "IconFilm", colour: "#14B8A6" }).returning();
+
+      // The current cycle and the three before it.
+      const todayUtc = new Date(`${today}T00:00:00Z`);
+      const cycles = [generatePeriod(anchor, todayUtc).start];
+      for (let i = 0; i < 3; i++) cycles.unshift(generatePeriod(anchor, new Date(cycles[0]!.getTime() - 86_400_000)).start);
+      const starts = cycles.map((d) => d.toISOString().slice(0, 10));
+      const cur = starts[3]!;
+      expect(today >= plusDays(cur, 5)).toBe(true);
+
+      const rows: { categoryId: string | null; amountMinor: bigint; occurredOn: string; note?: string }[] = [];
+      for (const s of starts) rows.push({ categoryId: null, amountMinor: 300000n, occurredOn: s, note: "Salary" });
+      for (const s of starts.slice(0, 3)) {
+        rows.push({ categoryId: delivery.id, amountMinor: -2000n, occurredOn: plusDays(s, 1) });
+        rows.push({ categoryId: delivery.id, amountMinor: -2000n, occurredOn: plusDays(s, 4) });
+        rows.push({ categoryId: fees.id, amountMinor: -495n, occurredOn: plusDays(s, 2), note: "Monthly account fee" });
+      }
+      for (const d of [0, 1, 2, 3, 4, 5]) rows.push({ categoryId: delivery.id, amountMinor: -2500n, occurredOn: plusDays(cur, d) });
+      for (const d of [0, 1, 2, 3, 4, 5, 5, 4]) rows.push({ categoryId: coffee.id, amountMinor: -450n, occurredOn: plusDays(cur, d) });
+      rows.push({ categoryId: fees.id, amountMinor: -495n, occurredOn: plusDays(cur, 2), note: "Monthly account fee" });
+      await db.insert(transactions).values(
+        rows.map((r) => ({ ...r, userId, accountId: acc.id, clientId: crypto.randomUUID(), currency: "USD" }))
+      );
+      await db.insert(userSubscriptions).values([
+        { userId, name: "Streaming plus", amountMinor: 1799n, currency: "USD", frequency: "monthly", categoryId: streaming.id },
+        { userId, name: "Old plan", amountMinor: 999n, currency: "USD", frequency: "monthly", status: "cancelled" },
+      ]);
+
+      const res = await app.inject({ method: "GET", url: "/v1/insights", headers: { "x-user-email": email } });
+      expect(res.statusCode).toBe(200);
+      const json = res.json();
+      expect(Array.isArray(json.data)).toBe(true); // unchanged shape
+      const leaks = json.moneyLeaks;
+      expect(leaks).toMatchObject({ currency: "USD", historyCycles: 3, cycle: { start: cur } });
+      const byKey = (k: string) => leaks.insights.filter((i: any) => i.ruleKey === k).map((i: any) => i.payload);
+
+      const [creep] = byKey("leak_creeping_category");
+      expect(creep).toMatchObject({ categoryId: delivery.id, categoryName: "Food Delivery", usualMinor: "4000", currentMinor: "15000", changePct: 275, amountMinor: "11000", iconKey: "IconMotorbike" });
+      const small = byKey("leak_small_purchases").find((p: any) => p.group === "coffee");
+      expect(small).toMatchObject({ count: 8, amountMinor: "3600", categoryName: "Coffee & Snacks", iconKey: "IconCoffee" });
+      // Delivery orders are small too (≤ 2% of income) — 6 this cycle.
+      expect(byKey("leak_small_purchases").find((p: any) => p.group === "food_delivery")?.count).toBe(6);
+      const [fee] = byKey("leak_fees_interest");
+      expect(fee).toMatchObject({ currentMinor: "495", amountMinor: "1980", categoryId: fees.id });
+      expect(Number(fee.yearlyMinor)).toBeGreaterThan(4000);
+      const [subs] = byKey("leak_subscriptions");
+      expect(subs).toMatchObject({ yearlyMinor: "21588", count: 1 });
+      expect(leaks.insights[0].ruleKey).toBe("leak_summary");
+      // Delivery: max(creeping 110, small 150) + coffee 36 + fees 4.95
+      expect(leaks.totalMinor).toBe(String(15000 + 3600 + 495));
+
+      const dash = await app.inject({ method: "GET", url: "/v1/dashboard?timeframe=today", headers: { "x-user-email": email } });
+      expect(dash.statusCode).toBe(200);
+      expect(dash.json().data.safeToSpend).toBeDefined();
+      expect(dash.json().data.moneyLeaks.totalMinor).toBe(leaks.totalMinor);
+      expect(dash.json().data.moneyLeaks.insights.length).toBe(leaks.insights.length);
+    });
+
+    it("returns an empty leak report for a user with no transactions", async () => {
+      const userId = `leaks-empty-${Date.now()}`;
+      const email = `${userId}@calmcoins.test`;
+      await db.insert(users).values({ id: userId, email, name: "New", emailVerified: true, baseCurrency: "JPY" });
+      const res = await app.inject({ method: "GET", url: "/v1/insights", headers: { "x-user-email": email } });
+      expect(res.statusCode).toBe(200);
+      expect(res.json().moneyLeaks).toMatchObject({ currency: "JPY", totalMinor: "0", insights: [], historyCycles: 0, cycleExpenseCount: 0 });
+    });
+
+    it("the demo account shows money leaks", async () => {
+      const res = await app.inject({ method: "POST", url: "/v1/demo", payload: { currency: "USD" }, remoteAddress: "10.9.7.1" });
+      expect(res.statusCode).toBe(200);
+      const rows = await db.execute(
+        sql`SELECT email FROM users WHERE email LIKE '%@demo.calmcoins.invalid' ORDER BY created_at DESC LIMIT 1`
+      );
+      const email = ((rows as any).rows ?? rows)[0].email as string;
+      const leaks = (await app.inject({ method: "GET", url: "/v1/dashboard", headers: { "x-user-email": email } })).json().data.moneyLeaks;
+      const keys = leaks.insights.map((i: any) => i.ruleKey);
+      expect(leaks.historyCycles).toBeGreaterThanOrEqual(2);
+      // Fees (account fee + card interest) and subscriptions show on any day of the cycle…
+      expect(keys).toContain("leak_fees_interest");
+      expect(keys).toContain("leak_subscriptions");
+      expect(keys).toContain("leak_summary");
+      // …and once the cycle is a week old, the coffee habit and creeping delivery too.
+      if (leaks.cycle.elapsedDays >= 8) {
+        expect(keys).toContain("leak_small_purchases");
+        expect(keys).toContain("leak_creeping_category");
+        const creeping = leaks.insights.filter((i: any) => i.ruleKey === "leak_creeping_category").map((i: any) => i.payload.categoryName);
+        expect(creeping).toContain("Food Delivery");
+      }
     });
   });
 });

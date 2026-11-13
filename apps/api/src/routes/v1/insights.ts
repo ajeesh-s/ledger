@@ -2,7 +2,24 @@
 // Financial Insights & Analytics API
 
 import type { FastifyInstance } from "fastify";
-import { db, users, budgetPeriods, budgetAllocations, categories, debts, transactions, eq, and, desc, gte, lte } from "@ledger/db";
+import {
+  db,
+  users,
+  budgetPeriods,
+  budgetAllocations,
+  categories,
+  debts,
+  transactions,
+  userSubscriptions,
+  eq,
+  and,
+  or,
+  desc,
+  gte,
+  lte,
+  isNull,
+  sql,
+} from "@ledger/db";
 import { requireAuth, type AuthenticatedRequest } from "../../middleware/auth.js";
 import {
   runInsightRules,
@@ -11,8 +28,121 @@ import {
   computeSafeToSpend,
   fromMinorUnits,
   toMinorUnits,
+  computeMoneyLeaks,
   type FinancialSummaryInput,
+  type MoneyLeaksReport,
 } from "@ledger/core";
+
+type UserRow = {
+  id: string;
+  baseCurrency?: string | null;
+  paydayAnchorDay?: number | null;
+  baselineIncomeMinor?: bigint | null;
+};
+
+/** Local calendar date as YYYY-MM-DD (same convention as the dashboard). */
+function localYmd(d: Date): string {
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+}
+
+/**
+ * "Money leaks" for a user: loads the current pay cycle plus the three before it (the window the rules
+ * compare against), the user's categories and active subscriptions, and runs the pure leak rules.
+ * Four small queries; transactions are limited to the user's base currency and the ~4-cycle window.
+ */
+export async function loadMoneyLeaks(user: UserRow, now: Date = new Date()): Promise<MoneyLeaksReport> {
+  const currency = user.baseCurrency ?? "GBP";
+  const anchorDay = user.paydayAnchorDay ?? 1;
+  const today = localYmd(now);
+  // generatePeriod expects the local calendar day as a UTC-midnight date.
+  const todayUtc = new Date(Date.UTC(now.getFullYear(), now.getMonth(), now.getDate()));
+  let start = generatePeriod(anchorDay, todayUtc).start;
+  for (let i = 0; i < 3; i++) start = generatePeriod(anchorDay, new Date(start.getTime() - 86_400_000)).start;
+  const since = start.toISOString().slice(0, 10);
+
+  const [txRows, catRows, subRows, firstRows] = await Promise.all([
+    db
+      .select({
+        amountMinor: transactions.amountMinor,
+        occurredOn: transactions.occurredOn,
+        categoryId: transactions.categoryId,
+        note: transactions.note,
+        currency: transactions.currency,
+      })
+      .from(transactions)
+      .where(
+        and(
+          eq(transactions.userId, user.id),
+          eq(transactions.currency, currency),
+          gte(transactions.occurredOn, since),
+          lte(transactions.occurredOn, today)
+        )
+      ),
+    db
+      .select({
+        id: categories.id,
+        name: categories.name,
+        parentId: categories.parentId,
+        kind: categories.kind,
+        iconKey: categories.iconKey,
+        colour: categories.colour,
+      })
+      .from(categories)
+      .where(or(eq(categories.userId, user.id), isNull(categories.userId))),
+    db
+      .select({
+        id: userSubscriptions.id,
+        name: userSubscriptions.name,
+        amountMinor: userSubscriptions.amountMinor,
+        frequency: userSubscriptions.frequency,
+        categoryId: userSubscriptions.categoryId,
+        status: userSubscriptions.status,
+        currency: userSubscriptions.currency,
+      })
+      .from(userSubscriptions)
+      .where(and(eq(userSubscriptions.userId, user.id), eq(userSubscriptions.status, "active"))),
+    db
+      .select({ first: sql<string | null>`min(${transactions.occurredOn})` })
+      .from(transactions)
+      .where(eq(transactions.userId, user.id)),
+  ]);
+
+  const firstRaw = firstRows[0]?.first as unknown;
+  const firstActivityOn =
+    firstRaw instanceof Date ? firstRaw.toISOString().slice(0, 10) : typeof firstRaw === "string" ? firstRaw.slice(0, 10) : null;
+
+  return computeMoneyLeaks({
+    currency,
+    today,
+    paydayAnchorDay: anchorDay,
+    baselineIncomeMinor: user.baselineIncomeMinor ? BigInt(user.baselineIncomeMinor) : 0n,
+    firstActivityOn,
+    transactions: txRows.map((t: any) => ({
+      amountMinor: BigInt(t.amountMinor),
+      occurredOn: String(t.occurredOn).slice(0, 10),
+      categoryId: t.categoryId ?? null,
+      note: t.note ?? null,
+      currency: t.currency ?? null,
+    })),
+    categories: catRows.map((c: any) => ({
+      id: c.id,
+      name: c.name,
+      parentId: c.parentId ?? null,
+      kind: c.kind,
+      iconKey: c.iconKey ?? null,
+      colour: c.colour ?? null,
+    })),
+    subscriptions: subRows.map((s: any) => ({
+      id: s.id,
+      name: s.name,
+      amountMinor: BigInt(s.amountMinor),
+      frequency: s.frequency,
+      categoryId: s.categoryId ?? null,
+      status: s.status,
+      currency: s.currency ?? null,
+    })),
+  });
+}
 
 export async function insightsRoutes(app: FastifyInstance) {
   app.addHook("preHandler", requireAuth);
@@ -111,7 +241,10 @@ export async function insightsRoutes(app: FastifyInstance) {
 
     const activeInsights = runInsightRules(defaultInsightRules, inputPayload);
 
-    return { data: activeInsights };
+    // Added field (backward compatible): "money leaks" with their own summary and cycle context.
+    const moneyLeaks = userRecord ? await loadMoneyLeaks(userRecord) : null;
+
+    return { data: activeInsights, moneyLeaks };
   });
 
   // GET /v1/insights/trends — Monthly cashflow & category breakdown analytics
