@@ -14,19 +14,19 @@ const AMOUNT = /^\d{1,10}(\.\d{1,2})?$/;
 const RATE = /^\d{1,3}(\.\d{1,2})?$/;
 const MAX_NAME = 60;
 
-function all(q: QueryInput, key: string): string[] {
+export function all(q: QueryInput, key: string): string[] {
   if (q instanceof URLSearchParams) return q.getAll(key);
   const v = q[key];
   return v === undefined ? [] : Array.isArray(v) ? v : [v];
 }
 
-function one(q: QueryInput, key: string): string | undefined {
+export function one(q: QueryInput, key: string): string | undefined {
   const v = all(q, key);
   return v.length === 1 ? v[0] : undefined;
 }
 
 /** "1 200,5" → "1200.5"; "" stays "". Returns null when it isn't a plain non-negative amount. */
-function normAmount(raw: string, allowEmpty = true): string | null {
+export function normAmount(raw: string, allowEmpty = true): string | null {
   const text = raw.trim().replace(/\s/g, "").replace(/^(\d+),(\d+)$/, "$1.$2");
   if (text === "") return allowEmpty ? "" : null;
   return AMOUNT.test(text) ? text : null;
@@ -38,7 +38,7 @@ function normRate(raw: string): string | null {
   return RATE.test(text) && Number(text) <= 100 ? text : null;
 }
 
-function readCurrency(q: QueryInput): ToolCurrency | null {
+export function readCurrency(q: QueryInput): ToolCurrency | null {
   const c = one(q, "c");
   if (c === undefined) return all(q, "c").length ? null : "USD";
   const up = c.toUpperCase();

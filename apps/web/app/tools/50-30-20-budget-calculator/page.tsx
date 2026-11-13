@@ -69,7 +69,7 @@ export default function BudgetSplitCalculatorPage() {
 
       <Faq items={FAQ} />
 
-      <ToolCta blurb="Calm Coins turns your split into a real budget that runs from payday to payday, tracks spending against each part and shows what's safe to spend every day." />
+      <ToolCta blurb="Calm Coins turns your split into a real budget, tracks spending against each part, flags where your money leaks and shows what's safe to spend every day." />
 
       <MoreTools current={PATH} />
     </PageMain>

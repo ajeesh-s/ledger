@@ -4,6 +4,17 @@ const nextConfig: NextConfig = {
   output: "standalone",
   typedRoutes: true,
   transpilePackages: ["@ledger/ui", "@ledger/core", "@ledger/schema"],
+  async redirects() {
+    // One canonical address: calmcoins.com/anything → https://www.calmcoins.com/anything (query string is kept).
+    return [
+      {
+        source: "/:path*",
+        has: [{ type: "host", value: "calmcoins.com" }],
+        destination: "https://www.calmcoins.com/:path*",
+        permanent: true,
+      },
+    ];
+  },
   async headers() {
     return [
       {

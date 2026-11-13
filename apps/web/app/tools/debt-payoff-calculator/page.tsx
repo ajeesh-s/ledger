@@ -81,7 +81,7 @@ export default async function DebtPayoffCalculatorPage({ searchParams }: PagePro
 
       <Faq items={FAQ} />
 
-      <ToolCta blurb="Add your debts once and Calm Coins keeps your payoff plan up to date as you pay, alongside a payday-to-payday budget that shows what's safe to spend." />
+      <ToolCta blurb="Add your debts once and Calm Coins keeps your payoff plan up to date as you pay, shows how much interest you're paying, and tells you what's safe to spend until payday." />
 
       <MoreTools current="/tools/debt-payoff-calculator" />
     </PageMain>

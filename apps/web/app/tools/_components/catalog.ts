@@ -2,7 +2,7 @@
 // "More free tools" row all read from here.
 
 import type { Route } from "next";
-import { CalendarRange, PieChart, Repeat, ShieldCheck, TrendingDown, type LucideIcon } from "lucide-react";
+import { CalendarRange, Droplets, PieChart, Repeat, ShieldCheck, TrendingDown, type LucideIcon } from "lucide-react";
 
 export interface ToolInfo {
   href: Route;
@@ -16,6 +16,15 @@ export interface ToolInfo {
 }
 
 export const TOOLS: ToolInfo[] = [
+  {
+    href: "/tools/money-leak-checker",
+    title: "Money leak checker",
+    short: "Money leaks",
+    description:
+      "Find out how much you lose every year to coffee, delivery, subscriptions, fees and interest — in 60 seconds, with easy wins to keep more of it.",
+    icon: Droplets,
+    tone: "gold",
+  },
   {
     href: "/tools/paycheck-budget-calculator",
     title: "Budget by paycheck calculator",

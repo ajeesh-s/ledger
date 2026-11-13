@@ -1,7 +1,7 @@
 // Server-rendered building blocks shared by every public tool page.
 
 import Link from "next/link";
-import { ArrowRight, ChevronDown, ChevronRight, Sparkles } from "lucide-react";
+import { ArrowRight, ChevronDown, ChevronRight, ShieldCheck } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { DemoButton } from "@/components/DemoButton";
 
@@ -76,15 +76,15 @@ export function ToolCta({ blurb }: { blurb: string }) {
       <div className="flex flex-col gap-6 md:flex-row md:items-center md:justify-between">
         <div className="max-w-xl">
           <span className="inline-flex items-center gap-1.5 rounded-full bg-white/10 px-3 py-1 text-xs font-medium text-white/85 ring-1 ring-white/15">
-            <Sparkles className="size-3.5" aria-hidden /> No bank connection needed
+            <ShieldCheck className="size-3.5" aria-hidden /> Free · No bank login · Not crypto
           </span>
-          <h2 className="mt-3 text-2xl font-semibold tracking-tight text-white">Track this automatically — Calm Coins is free</h2>
+          <h2 className="mt-3 text-2xl font-semibold tracking-tight text-white">Find your money leaks every month — Calm Coins is free</h2>
           <p className="mt-2 text-sm text-white/75">{blurb}</p>
         </div>
         <div className="flex flex-col items-start gap-3 sm:flex-row sm:items-center md:flex-col md:items-end">
           <Button asChild variant="gold" size="lg">
             <Link href="/signup">
-              Start budgeting free <ArrowRight />
+              Start free <ArrowRight />
             </Link>
           </Button>
           <DemoButton variant="link" className="text-sm font-medium text-white/85 hover:text-white">

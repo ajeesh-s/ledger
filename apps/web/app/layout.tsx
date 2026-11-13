@@ -5,7 +5,7 @@ import { ThemeProvider } from "@/lib/theme-context";
 import { ToastContainer } from "@/components/ToastContainer";
 import { Analytics } from "@/components/Analytics";
 import { ServiceWorkerRegistration } from "@/components/ServiceWorkerRegistration";
-import { SITE_DESCRIPTION, SITE_NAME, SITE_URL } from "@/lib/site";
+import { SITE_DESCRIPTION, SITE_NAME, SITE_TITLE, SITE_URL, SOCIAL_DESCRIPTION } from "@/lib/site";
 
 const geistSans = Geist({
   variable: "--font-geist-sans",
@@ -21,35 +21,38 @@ export const metadata: Metadata = {
   metadataBase: new URL(SITE_URL),
   title: {
     template: "%s · Calm Coins",
-    default: "Calm Coins — Free payday-to-payday budgeting app",
+    default: SITE_TITLE,
   },
   description: SITE_DESCRIPTION,
   applicationName: SITE_NAME,
   keywords: [
-    "budgeting app",
     "free budget app",
-    "paycheck to paycheck budget",
-    "payday budget",
-    "envelope budgeting",
-    "zero-based budget",
-    "YNAB alternative",
-    "Mint alternative",
-    "debt snowball",
+    "personal finance app",
+    "money saving app",
+    "where does my money go",
+    "find money leaks",
+    "expense tracker without bank connection",
+    "budget app no bank link",
+    "spending tracker",
+    "subscription tracker",
     "safe to spend",
+    "paycheck budget",
+    "debt payoff planner",
+    "YNAB alternative",
   ],
   alternates: { canonical: "/" },
   openGraph: {
     type: "website",
     siteName: SITE_NAME,
     url: "/",
-    title: "Calm Coins — Free payday-to-payday budgeting",
-    description: SITE_DESCRIPTION,
+    title: SITE_TITLE,
+    description: SOCIAL_DESCRIPTION,
     locale: "en_US",
   },
   twitter: {
     card: "summary_large_image",
-    title: "Calm Coins — Free payday-to-payday budgeting",
-    description: SITE_DESCRIPTION,
+    title: SITE_TITLE,
+    description: SOCIAL_DESCRIPTION,
   },
   icons: {
     icon: "/favicon.svg",

@@ -81,7 +81,7 @@ export default async function SafeToSpendCalculatorPage({ searchParams }: PagePr
 
       <Faq items={FAQ} />
 
-      <ToolCta blurb="Calm Coins works out your safe-to-spend automatically from payday to payday, updates it every time you log a purchase and keeps your bills, debts and savings in view." />
+      <ToolCta blurb="Calm Coins works out your safe-to-spend automatically, updates it every time you log a purchase and points out where your money leaks — no bank login needed." />
 
       <MoreTools current="/tools/safe-to-spend-calculator" />
     </PageMain>

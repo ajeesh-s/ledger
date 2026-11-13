@@ -15,6 +15,7 @@ export default function TermsPage() {
 
       <h2>The service</h2>
       <ul>
+        <li>Calm Coins is a free budgeting app. It is not a cryptocurrency, a bank or a financial adviser, and it never holds or moves your money.</li>
         <li>Calm Coins is free. There are no paid plans and nothing is locked behind a payment.</li>
         <li>We may add, change or remove features over time.</li>
         <li>Calm Coins is a tool to help you organise your own money. It is <strong>not financial, tax or legal advice</strong>. Calculations such as &ldquo;safe to spend&rdquo; and debt payoff estimates depend on the information you enter and are estimates.</li>

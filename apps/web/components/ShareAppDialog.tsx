@@ -9,7 +9,7 @@ import { SITE_URL } from "@/lib/site";
 import { cn } from "@/lib/utils";
 
 export const SHARE_APP_TEXT =
-  "I'm using Calm Coins 💰 — a free app that tells you how much is safe to spend until payday. No bank login, no ads. Try the demo 👉";
+  "I'm using Calm Coins — a free budgeting app that shows where your money goes and what's safe to spend until payday. No bank login, no ads, not crypto. Try the demo 👉";
 
 /** "Invite a friend": a friendly prefilled message plus the share buttons. */
 export function ShareAppDialog({
@@ -27,7 +27,7 @@ export function ShareAppDialog({
       <DialogContent className="sm:max-w-md">
         <DialogHeader>
           <DialogTitle>Invite a friend</DialogTitle>
-          <DialogDescription>Know someone who&apos;d like a calmer payday-to-payday? Send them this:</DialogDescription>
+          <DialogDescription>Know someone who&apos;d like to keep more of their money? Send them this:</DialogDescription>
         </DialogHeader>
         <blockquote className="rounded-2xl rounded-tl-sm border border-line bg-surface-2/60 p-3.5 text-sm leading-relaxed text-fg">
           {SHARE_APP_TEXT} <span className="break-all text-accent">{SITE_URL}</span>

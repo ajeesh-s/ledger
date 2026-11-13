@@ -72,7 +72,7 @@ export default function PaycheckBudgetCalculatorPage() {
 
       <Faq items={FAQ} />
 
-      <ToolCta blurb="Calm Coins plans your budget from payday to payday, keeps your bills and due dates in view and shows what's safe to spend before your next paycheck — no bank connection needed." />
+      <ToolCta blurb="Calm Coins keeps your bills and due dates in view, shows where your money leaks and tells you what's safe to spend before your next paycheck — no bank login needed." />
 
       <MoreTools current={PATH} />
     </PageMain>

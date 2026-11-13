@@ -6,6 +6,7 @@ const PAGES: { path: string; priority: number; changeFrequency: MetadataRoute.Si
   { path: "/", priority: 1, changeFrequency: "weekly" },
   { path: "/signup", priority: 0.8, changeFrequency: "monthly" },
   { path: "/tools", priority: 0.7, changeFrequency: "monthly" },
+  { path: "/tools/money-leak-checker", priority: 0.9, changeFrequency: "monthly" },
   { path: "/tools/debt-payoff-calculator", priority: 0.8, changeFrequency: "monthly" },
   { path: "/tools/safe-to-spend-calculator", priority: 0.8, changeFrequency: "monthly" },
   { path: "/tools/paycheck-budget-calculator", priority: 0.8, changeFrequency: "monthly" },

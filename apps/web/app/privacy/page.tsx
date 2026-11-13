@@ -3,7 +3,7 @@ import { CONTACT_EMAIL, PublicPage } from "@/components/PublicPage";
 
 export const metadata: Metadata = {
   title: "Privacy policy",
-  description: "How Calm Coins handles your data: no bank connection, no ads, no selling your data.",
+  description: "How Calm Coins, a free budgeting app, handles your data: no bank login, no ads, no selling your data, and export or deletion on request.",
   alternates: { canonical: "/privacy" },
 };
 
@@ -11,7 +11,8 @@ export default function PrivacyPage() {
   return (
     <PublicPage title="Privacy policy" updated="October 2026">
       <p>
-        Calm Coins is a free budgeting app. We built it to be private by default: <strong>we never connect to your bank, we
+        Calm Coins is a free budgeting app. It is not a cryptocurrency, a bank or a financial adviser, and it never holds or
+        moves your money. We built it to be private by default: <strong>we never connect to your bank, we
         don&apos;t show ads, and we never sell or share your data for marketing.</strong> This page explains, in plain language, what
         we store and why.
       </p>

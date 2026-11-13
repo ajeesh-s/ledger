@@ -12,7 +12,7 @@ export function MoreTools({ current }: { current: Route }) {
       <h2 id="more-tools" className="text-xl font-semibold tracking-tight">
         More free tools
       </h2>
-      <ul className="mt-3 grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+      <ul className="mt-3 grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
         {others.map((t) => (
           <li key={t.href}>
             <Link

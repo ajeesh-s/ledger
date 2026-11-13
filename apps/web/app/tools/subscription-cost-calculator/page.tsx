@@ -70,7 +70,7 @@ export default function SubscriptionCostCalculatorPage() {
 
       <Faq items={FAQ} />
 
-      <ToolCta blurb="Calm Coins keeps your subscriptions alongside your other bills, sets the money aside before payday and shows what's safe to spend — no bank connection needed." />
+      <ToolCta blurb="Calm Coins keeps your subscriptions alongside your other bills, shows what they cost you each year and tells you what's safe to spend — no bank login needed." />
 
       <MoreTools current={PATH} />
     </PageMain>

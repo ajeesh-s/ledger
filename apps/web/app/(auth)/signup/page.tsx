@@ -3,7 +3,7 @@
 import { useState } from "react";
 import Link from "next/link";
 import { motion } from "framer-motion";
-import { AlertCircle, ArrowRight, Check, Eye, EyeOff, Loader2, PiggyBank } from "lucide-react";
+import { AlertCircle, ArrowRight, Check, Eye, EyeOff, Loader2, Lock, Search } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Field, Input } from "@/components/ui/input";
 import { Logo } from "@/components/ui/kit";
@@ -78,8 +78,8 @@ export default function SignupPage() {
       track("signup_completed");
       setSentTo(trimmedEmail);
       setSuccess(true);
-    } catch (err: any) {
-      setError(err?.message ?? "Something went wrong. Please try again.");
+    } catch (err) {
+      setError((err instanceof Error && err.message) || "Something went wrong. Please try again.");
     } finally {
       setLoading(false);
     }
@@ -112,7 +112,7 @@ export default function SignupPage() {
               {success ? "One last step" : "Create your account"}
             </h1>
             <p className="mt-1.5 text-sm text-fg-2">
-              {success ? "Confirm your email and you're in." : "Free forever. No bank connection needed."}
+              {success ? "Confirm your email and you're in." : "Your free money helper. Takes about a minute."}
             </p>
 
             {success && (
@@ -229,6 +229,10 @@ export default function SignupPage() {
                   </>
                 )}
               </Button>
+              <p className="flex items-center justify-center gap-1.5 text-center text-[13px] text-fg-2">
+                <Lock className="size-3.5 shrink-0 text-positive" aria-hidden />
+                No bank login. No card needed. Free forever.
+              </p>
             </form>
 
             <p className="mt-6 text-center text-sm text-fg-2">
@@ -256,10 +260,10 @@ export default function SignupPage() {
 }
 
 function BrandPanel() {
-  const envelopes = [
-    { name: "Rent and housing", pct: 100 },
-    { name: "Groceries", pct: 64 },
-    { name: "Leisure", pct: 51 },
+  const leaks = [
+    { name: "Takeaways, up vs last pay cycle", amount: "+€64" },
+    { name: "Small buys that add up", amount: "€46" },
+    { name: "Forgotten subscriptions", amount: "€228/yr" },
   ];
   return (
     <aside className="hidden p-4 lg:block">
@@ -267,30 +271,25 @@ function BrandPanel() {
         <div>
           <p className="text-[13px] font-medium text-white/70">Start in minutes</p>
           <h2 className="mt-3 max-w-md text-[32px] font-semibold leading-tight tracking-tight">
-            Give every euro a job, from one payday to the next.
+            Find where your money leaks — and keep more of it.
           </h2>
         </div>
 
         <div className="max-w-sm space-y-3.5 rounded-2xl bg-white/[0.08] p-5 ring-1 ring-white/15 backdrop-blur-sm">
           <div className="flex items-center gap-2 text-[13px] font-medium text-white/75">
-            <PiggyBank className="size-4" />
-            Your envelopes this cycle
+            <Search className="size-4" />
+            Money leaks spotted (sample)
           </div>
-          {envelopes.map((e) => (
-            <div key={e.name} className="space-y-1.5">
-              <div className="flex justify-between text-[13px]">
-                <span className="text-white/85">{e.name}</span>
-                <span className="num text-white/65">{e.pct}%</span>
-              </div>
-              <div className="h-1.5 overflow-hidden rounded-full bg-white/10">
-                <div className="h-full rounded-full bg-[#e3c67f]" style={{ width: `${e.pct}%` }} />
-              </div>
+          {leaks.map((l) => (
+            <div key={l.name} className="flex justify-between gap-4 border-t border-white/10 pt-3 text-[13px]">
+              <span className="text-white/85">{l.name}</span>
+              <span className="num font-medium text-[#e3c67f]">{l.amount}</span>
             </div>
           ))}
         </div>
 
         <ul className="space-y-3 text-sm text-white/85">
-          {["Every feature free, forever", "Private: no bank login shared", "No ads and no data selling"].map(
+          {["Every feature free, forever", "No bank login or card details, ever", "No ads, no data selling — and not crypto"].map(
             (t) => (
               <li key={t} className="flex items-center gap-2.5">
                 <span className="grid size-5 place-items-center rounded-full bg-white/15">

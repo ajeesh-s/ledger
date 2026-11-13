@@ -4,6 +4,7 @@
 import { comparePayoff, validateDebtRows } from "./debt-payoff";
 import { computeSafeToSpendTool } from "./safe-to-spend";
 import { checkAmount } from "@/lib/validation";
+import { computeLeaks, encodeLeakParams, wholeMoney, type LeakState } from "./money-leaks";
 import {
   debtHeadline,
   encodeDebtParams,
@@ -99,5 +100,27 @@ export function safeOgSummary(state: SafeShareState | null, today: Date): OgSumm
     headline: `${perDay} a day`,
     sub: `${money(r.remainingMinor)} left for the next ${days}`,
     chips: [`Payday on the ${ordinal(payday)}`, `Bills, debts & savings covered`, "No bank login"],
+  };
+}
+
+export function leakOgSummary(state: LeakState | null): OgSummary | null {
+  if (!state) return null;
+  const query = encodeLeakParams(state);
+  const { result } = computeLeaks(state);
+  if (!query || !result || result.yearlyMinor <= 0n) return null;
+  const whole = (m: bigint) => wholeMoney(m, state.currency);
+  const yearly = whole(result.yearlyMinor);
+  const top = result.lines[0]!;
+  const chips = [`Biggest: ${top.label}`];
+  if (result.winsYearlyMinor > 0n) chips.push(`Easy wins keep ${whole(result.winsYearlyMinor)}/yr`);
+  chips.push("60-second check");
+  return {
+    query,
+    title: `I found ${yearly}/year of money leaks 😳`,
+    alt: `Money leaks: about ${yearly} a year, ${whole(result.monthlyMinor)} a month`,
+    eyebrow: "Money Leak Checker",
+    headline: `${yearly} a year`,
+    sub: `leaking away — about ${whole(result.monthlyMinor)} a month, ${moneyShort(result.dailyMinor, state.currency)} a day`,
+    chips,
   };
 }

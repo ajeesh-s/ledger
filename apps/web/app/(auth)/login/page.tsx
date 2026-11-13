@@ -68,8 +68,8 @@ export default function LoginPage() {
           callbackURL: "/dashboard",
         });
         authError = res.error ?? null;
-      } catch (err: any) {
-        authError = { message: err?.message };
+      } catch (err) {
+        authError = { message: err instanceof Error ? err.message : undefined };
       }
 
       if (authError && (authError.code === "EMAIL_NOT_VERIFIED" || authError.status === 403)) {
@@ -88,8 +88,8 @@ export default function LoginPage() {
 
       remember();
       router.push("/dashboard");
-    } catch (err: any) {
-      setError(err?.message ?? "Something went wrong. Please try again.");
+    } catch (err) {
+      setError((err instanceof Error && err.message) || "Something went wrong. Please try again.");
     } finally {
       setLoading(false);
     }
@@ -132,7 +132,7 @@ export default function LoginPage() {
             className="w-full max-w-sm"
           >
             <h1 className="text-2xl font-semibold tracking-tight text-fg sm:text-[28px]">Welcome back</h1>
-            <p className="mt-1.5 text-sm text-fg-2">Sign in to see what&apos;s safe to spend this cycle.</p>
+            <p className="mt-1.5 text-sm text-fg-2">Sign in to see what&apos;s safe to spend until payday.</p>
 
             {error && (
               <div
@@ -288,16 +288,16 @@ function BrandPanel() {
     <aside className="hidden p-4 lg:block">
       <div className="hero-surface relative flex h-full flex-col justify-between overflow-hidden rounded-3xl p-10 shadow-raised xl:p-14">
         <div>
-          <p className="text-[13px] font-medium text-white/70">Payday-anchored budgeting</p>
+          <p className="text-[13px] font-medium text-white/70">Your free money helper</p>
           <h2 className="mt-3 max-w-md text-[32px] font-semibold leading-tight tracking-tight">
-            Know what&apos;s safe to spend, every day until payday.
+            See where your money goes, and what&apos;s safe to spend until payday.
           </h2>
         </div>
 
         <div className="max-w-sm rounded-2xl bg-white/[0.08] p-5 ring-1 ring-white/15 backdrop-blur-sm">
           <div className="flex items-center gap-2 text-[13px] font-medium text-white/75">
             <ShieldCheck className="size-4" />
-            Safe to spend this cycle
+            Safe to spend until payday
           </div>
           <p className="num mt-1.5 text-[40px] font-semibold leading-none tracking-tight">€1,450.00</p>
           <div className="mt-4 flex h-2 overflow-hidden rounded-full bg-white/10">
@@ -305,11 +305,11 @@ function BrandPanel() {
             <span className="bg-[#e3c67f]" style={{ width: "34%" }} />
             <span className="bg-white" style={{ width: "42%" }} />
           </div>
-          <p className="mt-2.5 text-xs text-white/65">12 days until payday</p>
+          <p className="mt-2.5 text-xs text-white/65">About €120 a day · 12 days until payday</p>
         </div>
 
         <ul className="space-y-3 text-sm text-white/85">
-          {["No bank connection needed", "Envelopes that follow your payday", "Debt payoff and subscriptions in one place"].map(
+          {["No bank login or card details, ever", "Spot rising costs, fees and forgotten subscriptions", "Not crypto, not a bank — a free budgeting app"].map(
             (t) => (
               <li key={t} className="flex items-center gap-2.5">
                 <span className="grid size-5 place-items-center rounded-full bg-white/15">
